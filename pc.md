@@ -246,6 +246,10 @@ flutter build apk --release --target-platform android-arm64 --dart-define=RC_AND
 66. **Volume control recolored** — icon, slider track/thumb, and percentage text now use `kNeonBlue` (`#2C8BFF`).
 67. **Background-death mitigation** — `RtPlayer.savePosition()` writes `lastPositionMs` on `paused`/`inactive`/`detached`; relaunch resumes the remembered track from the bookmarked spot.
 68. **Share-intent race** — `_showShareSheet` queues a second share if one is already open, then shows it after the first closes; no more "sheet doesn't open until restart."
+69. **Player name marquee** — short names (one line) stay centered and still; long names roll right-to-left in a continuous marquee. Measured with `TextPainter` so only names that overflow are animated.
+70. **Player waveform** — `_WaveformBar` with gradient bars (`kNeonBlue` → darker blue), space always reserved when Settings → Show waveform is on (no layout jump), bars animate only while playing.
+71. **Sleep timer position** — moved from beside the volume slider to beside the advanced looping chips; "Custom range (min-max)x" renamed to just "Custom"; free users get fixed 30 min + ad, Pro users pick presets/custom.
+72. **Volume control** — sleep timer removed from the volume row; icon, slider track/thumb, and percentage text use `kNeonBlue`.
 
 ## Release build (Play)
 - Upload keystore: `android/upload-keystore.jks` (alias `upload`), credentials in `android/key.properties`, both gitignored — **back them up**. Certificate SHA-256: `81:51:D7:9F:B1:00:2B:D4:3D:61:C8:4A:39:AB:0C:82:A7:9D:94:26:48:E0:4E:71:65:00:44:9A:52:E2:CB:05`.
