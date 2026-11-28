@@ -254,6 +254,7 @@ flutter build apk --release --target-platform android-arm64 --dart-define=RC_AND
   flutter build appbundle --release --dart-define=RC_ANDROID_KEY=goog_cGOTfYvUekciFKVVNAqpWNosUKV
   ```
 - **Current artifact:** `build\app\outputs\bundle\release\app-release.aab` — versionName **0.0.6**, versionCode **15**, package `com.buildwithanshul.reeltunes`, 112.3 MB. Play has 11 live and 12 (internal, test ads); 13/14 were local builds only.
+- **Last installed build (2026-11-29):** arm64 release APK (61.8 MB), same config (`RC_ANDROID_KEY=goog_…`, `ADMOB_TEST_ADS=true`), installed over the device after a signature-mismatch uninstall (app data wiped; folder mirror restores playlists). Committed as `fc72e6d`.
 - **Next production target:** versionName **1.0.0**, versionCode **16** (bump both `versionName` and trailing code in `pubspec.yaml` before every Play upload).
 - Test ad units belong on internal/closed testing and on phone builds (`--dart-define=ADMOB_TEST_ADS=true`). Production gets live units (bug 49).
 - Play updates (same package + signature) keep the SAF grant, so users don't re-link after a normal update.
