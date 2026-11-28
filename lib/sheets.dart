@@ -1277,10 +1277,10 @@ class _PlayerSheetState extends State<PlayerSheet> {
                   style: Theme.of(context).textTheme.bodySmall),
               const SizedBox(height: 8),
               // Live waveform: sits below the name, above the playback line.
-              // Only draws when audio is actually playing and the user hasn't
-              // turned it off in Settings.
-              if (AppStore.I.showWaveform && player.playing)
-                _WaveformBar(),
+              // Space is always reserved when the user has the waveform on so
+              // the page never jumps; bars only animate while playing.
+              if (AppStore.I.showWaveform)
+                _WaveformBar(playing: player.playing),
               const SizedBox(height: 6),
               // Duration MUST come from the engine stream: right after the
               // first play the total is briefly unknown, and reading
@@ -1327,10 +1327,6 @@ class _PlayerSheetState extends State<PlayerSheet> {
                     color: kNeonBlue,
                   ),
                 ),
-                // Sleep timer: free users get a fixed 30 minutes; Pro users can
-                // pick presets or set a custom time. Tapping while armed
-                // disarms it. Free users changing the time are asked to upgrade.
-                _SleepTimerButton(),
                 Expanded(
                   child: SliderTheme(
                     data: SliderTheme.of(context).copyWith(
@@ -1376,9 +1372,7 @@ class _PlayerSheetState extends State<PlayerSheet> {
                     ),
                     const SizedBox(width: 4),
                     _LoopChip(
-                      label:
-                          'Custom range (${AppStore.I.rangeMin}-${AppStore.I.rangeMax}x)'
-                          '${Entitlements.I.canUseCustomRange ? '' : ' · Pro'}',
+                      label: 'Custom',
                       selected: player.loop == RtLoop.customRange,
                       onTap: () {
                         if (player.loop == RtLoop.customRange) {
@@ -1393,6 +1387,10 @@ class _PlayerSheetState extends State<PlayerSheet> {
                         _openRangePicker();
                       },
                     ),
+                    const SizedBox(width: 4),
+                    // Sleep timer beside the loop chips: free users get fixed
+                    // 30 minutes; Pro users pick presets or a custom time.
+                    _SleepTimerButton(),
                   ],
                 ),
               ),
@@ -1651,8 +1649,10 @@ class _RangeStepper extends StatelessWidget {
   }
 }
 
-/// One-row marquee that continuously rolls a long audio name from right to
-/// left until it has fully passed, then rests. Short names stay still.
+/// Audio name below the cover art.
+///
+/// Short names (one line) render centered and still. Long names that need
+/// two or more rows roll right-to-left in a continuous marquee.
 class _AudioMarquee extends StatefulWidget {
   final String text;
   const _AudioMarquee({required this.text});
@@ -1664,7 +1664,7 @@ class _AudioMarquee extends StatefulWidget {
 class _AudioMarqueeState extends State<_AudioMarquee>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c;
-  double _width = 0;
+  double _availWidth = 0;
   double _textWidth = 0;
 
   @override
@@ -1673,15 +1673,7 @@ class _AudioMarqueeState extends State<_AudioMarquee>
     _c = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 10),
-    )..repeat(reverse: false);
-  }
-
-  @override
-  void didUpdateWidget(_AudioMarquee old) {
-    super.didUpdateWidget(old);
-    if (old.text != widget.text) {
-      _c.value = 0;
-    }
+    );
   }
 
   @override
@@ -1693,31 +1685,51 @@ class _AudioMarqueeState extends State<_AudioMarquee>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final style = theme.textTheme.titleLarge?.copyWith(
+      fontWeight: FontWeight.w600,
+      color: kNeonBlue,
+    );
     return LayoutBuilder(
       builder: (context, constraints) {
-        _width = constraints.maxWidth;
+        _availWidth = constraints.maxWidth.clamp(0, double.infinity);
+        final tp = TextPainter(
+          text: TextSpan(text: widget.text, style: style),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout(maxWidth: _availWidth);
+        _textWidth = tp.width;
+
+        // Short name fits on one line: centered, no roll.
+        if (_textWidth <= _availWidth) {
+          return Text(
+            widget.text,
+            textAlign: TextAlign.center,
+            style: style,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          );
+        }
+
+        // Long name: roll right-to-left, then rest. Start the animation after
+        // this frame so we're not calling it during build.
+        if (!_c.isAnimating) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _c.repeat(reverse: false);
+          });
+        }
+
         return SizedBox(
-          width: _width,
+          width: _availWidth,
           child: AnimatedBuilder(
             animation: _c,
             builder: (context, _) {
-              return IntrinsicWidth(
+              return Transform.translate(
+                offset: Offset(-_c.value * (_textWidth + _availWidth), 0),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Pad so the name starts at the right edge and rolls left.
-                    Transform.translate(
-                      offset: Offset(-_c.value * (_textWidth + _width), 0),
-                      child: Text(
-                        widget.text,
-                        style: theme.textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: kNeonBlue,
-                        ),
-                      ),
-                    ),
-                    // Spacer so the end of the name clears before restarting.
-                    SizedBox(width: _width),
+                    Text(widget.text, style: style),
+                    SizedBox(width: _availWidth),
                   ],
                 ),
               );
@@ -1729,10 +1741,13 @@ class _AudioMarqueeState extends State<_AudioMarquee>
   }
 }
 
-/// Animated waveform bar: smooth animated bars that look like they respond to
-/// audio. Only draws while playback is on.
+/// Live waveform bar: smooth animated bars that respond to audio.
+///
+/// The space is always reserved when [showWaveform] is on so the page never
+/// jumps; the bars only animate while audio is playing.
 class _WaveformBar extends StatefulWidget {
-  const _WaveformBar();
+  final bool playing;
+  const _WaveformBar({required this.playing});
 
   @override
   State<_WaveformBar> createState() => _WaveformBarState();
@@ -1767,18 +1782,22 @@ class _WaveformBarState extends State<_WaveformBar>
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: List.generate(count, (i) {
-          // Each bar has its own phase offset within the controller cycle.
           final phase = (i / count) % 1.0;
           final v = ((_c.value + phase) % 1.0);
-          // Smooth burst shape: rises fast, falls slow.
           final height = 0.35 + 0.65 * (1 - (v - 0.5).abs() * 2).clamp(0.0, 1.0);
+          // Only animate when playing; when paused, bars sit at minimum height.
+          final showHeight = widget.playing ? height : 0.35;
           return AnimatedContainer(
             duration: Duration.zero,
             width: barW,
-            height: 28 * height,
+            height: 28 * showHeight,
             margin: EdgeInsets.symmetric(horizontal: gap / 2),
             decoration: BoxDecoration(
-              color: kNeonBlue,
+              gradient: const LinearGradient(
+                colors: [Color(0xFF2C8BFF), Color(0xFF0B5FA8)],
+                begin: Alignment.bottomCenter,
+                end: Alignment.topCenter,
+              ),
               borderRadius: BorderRadius.circular(barW / 2),
             ),
           );
