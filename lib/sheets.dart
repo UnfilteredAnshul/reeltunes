@@ -1807,11 +1807,8 @@ class _WaveformBarState extends State<_WaveformBar>
   }
 }
 
-/// Sleep timer button shown beside the volume slider.
-///
-/// Free users: fixed 30 minutes. Changing the time prompts an upgrade to Pro
-/// (and shows an ad if they actually start it). Pro users pick from presets
-/// (60 min, 90 min, 2 h, 3 h, custom) or set any time.
+/// Sleep timer button shown beside the advanced looping chips.
+/// Styled like a loop chip: filled when armed, icon + short text.
 class _SleepTimerButton extends StatefulWidget {
   const _SleepTimerButton();
 
@@ -1824,115 +1821,139 @@ class _SleepTimerButtonState extends State<_SleepTimerButton> {
   Widget build(BuildContext context) {
     final store = AppStore.I;
     final armed = store.sleepTimerOn;
-    final mins = store.sleepTimerMinutes;
-    final isPro = Entitlements.I.isPro;
+    final scheme = Theme.of(context).colorScheme;
 
-    return IconButton(
-      visualDensity: VisualDensity.compact,
-      tooltip: armed ? 'Sleep timer on ($mins min)' : 'Sleep timer',
-      icon: Icon(
-        armed ? Icons.timer : Icons.timer_outlined,
-        color: armed ? kNeonBlue : null,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: FilterChip(
+        selected: armed,
+        label: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              armed ? Icons.timer : Icons.timer_outlined,
+              size: 18,
+              color: armed ? kNeonBlue : scheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              'Timer',
+              style: TextStyle(
+                color: armed ? kNeonBlue : scheme.onSurfaceVariant,
+                fontWeight: armed ? FontWeight.w600 : FontWeight.normal,
+              ),
+            ),
+          ],
+        ),
+        onSelected: (_) => _onTap(context),
+        selectedColor: scheme.primaryContainer,
+        checkmarkColor: kNeonBlue,
+        backgroundColor: scheme.surfaceContainerHighest,
+        labelStyle: const TextStyle(fontSize: 12),
       ),
-      onPressed: () async {
-        // Toggle off if armed.
-        if (armed) {
-          store.setSleepTimerOn(false);
-          return;
-        }
-
-        // Not armed: free users can only use 30 minutes. Changing it needs Pro.
-        if (!isPro) {
-          final choose = await showDialog<bool>(
-            context: context,
-            builder: (dialogCtx) => AlertDialog(
-              title: const Text('Sleep timer'),
-              content: const Text(
-                'Free users get a fixed 30-minute sleep timer. Want a custom '
-                'time? Upgrade to Pro.',
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogCtx, false),
-                  child: const Text('30 minutes'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(dialogCtx, true),
-                  child: const Text('Upgrade to Pro'),
-                ),
-              ],
-            ),
-          );
-          if (choose == true) {
-            showPaywallSheet(context, reason: 'Custom sleep timer is Pro');
-            return;
-          }
-          // Start the free 30-minute timer and show an ad.
-          store.setSleepTimerMinutes(30);
-          store.setSleepTimerOn(true);
-          unawaited(Ads.I.showDownloadAd());
-          return;
-        }
-
-        // Pro: preset picker.
-        final picked = await showDialog<int?>(
-          context: context,
-          builder: (dialogCtx) => AlertDialog(
-            title: const Text('Sleep timer'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('Pick how long before playback stops:'),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final m in [30, 60, 90, 120, 180])
-                      ChoiceChip(
-                        label: Text(
-                          m < 60 ? '$m min' : '${m ~/ 60} h',
-                        ),
-                        selected: store.sleepTimerMinutes == m,
-                        onSelected: (_) => Navigator.pop(dialogCtx, m),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                const Text('Or set a custom time:'),
-                const SizedBox(height: 8),
-                TextField(
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Minutes',
-                    border: OutlineInputBorder(),
-                  ),
-                  controller: TextEditingController(
-                      text: store.sleepTimerMinutes.toString()),
-                  onSubmitted: (v) => Navigator.pop(dialogCtx,
-                      int.tryParse(v) ?? store.sleepTimerMinutes),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogCtx, null),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(dialogCtx,
-                    store.sleepTimerMinutes),
-                child: const Text('Start'),
-              ),
-            ],
-          ),
-        );
-        if (picked != null && picked > 0) {
-          store.setSleepTimerMinutes(picked);
-          store.setSleepTimerOn(true);
-        }
-      },
     );
+  }
+
+  void _onTap(BuildContext context) async {
+    final store = AppStore.I;
+    final armed = store.sleepTimerOn;
+
+    // Toggle off if armed.
+    if (armed) {
+      store.setSleepTimerOn(false);
+      return;
+    }
+
+    // Not armed: free users can only use 30 minutes. Changing it needs Pro.
+    if (!Entitlements.I.isPro) {
+      final choose = await showDialog<bool>(
+        context: context,
+        builder: (dialogCtx) => AlertDialog(
+          title: const Text('Sleep timer'),
+          content: const Text(
+            'Free users get a fixed 30-minute sleep timer. Want a custom '
+            'time? Upgrade to Pro.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('30 minutes'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              child: const Text('Upgrade to Pro'),
+            ),
+          ],
+        ),
+      );
+      if (choose == true) {
+        showPaywallSheet(context, reason: 'Custom sleep timer is Pro');
+        return;
+      }
+      // Start the free 30-minute timer and show an ad.
+      store.setSleepTimerMinutes(30);
+      store.setSleepTimerOn(true);
+      unawaited(Ads.I.showDownloadAd());
+      return;
+    }
+
+    // Pro: preset picker.
+    final picked = await showDialog<int?>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Sleep timer'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Pick how long before playback stops:'),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final m in [30, 60, 90, 120, 180])
+                  ChoiceChip(
+                    label: Text(
+                      m < 60 ? '$m min' : '${m ~/ 60} h',
+                    ),
+                    selected: store.sleepTimerMinutes == m,
+                    onSelected: (_) => Navigator.pop(dialogCtx, m),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            const Text('Or set a custom time:'),
+            const SizedBox(height: 8),
+            TextField(
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Minutes',
+                border: OutlineInputBorder(),
+              ),
+              controller: TextEditingController(
+                  text: store.sleepTimerMinutes.toString()),
+              onSubmitted: (v) => Navigator.pop(dialogCtx,
+                  int.tryParse(v) ?? store.sleepTimerMinutes),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, null),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogCtx,
+                store.sleepTimerMinutes),
+            child: const Text('Start'),
+          ),
+        ],
+      ),
+    );
+    if (picked != null && picked > 0) {
+      store.setSleepTimerMinutes(picked);
+      store.setSleepTimerOn(true);
+    }
   }
 }
 
