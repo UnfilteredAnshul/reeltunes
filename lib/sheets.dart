@@ -558,12 +558,12 @@ Future<bool> showFolderPick(BuildContext context, Track t) async {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 320),
               child: ListView(shrinkWrap: true, children: [
-                if (AppStore.I.folders.isEmpty)
+                if (AppStore.I.visibleFolders.isEmpty)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 12),
                     child: Text('No playlists yet. Create one first.'),
                   ),
-                for (final f in AppStore.I.folders)
+                for (final f in AppStore.I.visibleFolders)
                   CheckboxListTile(
                     value: t.folderIds.contains(f.id),
                     onChanged: (v) {
@@ -575,6 +575,24 @@ Future<bool> showFolderPick(BuildContext context, Track t) async {
                       ];
                       AppStore.I.setTrackFolders(t.id, next);
                       setSheetState(() {});
+                      // Removing never asks, so the undo toast is the safety
+                      // net. Re-adding is silent (nothing was lost).
+                      if (!add) {
+                        showUndoToast(
+                          sheetCtx,
+                          '"${t.title}" removed from ${f.name}.',
+                          onUndo: () {
+                            final restored = <String>[
+                              ...AppStore.I.trackById(t.id)?.folderIds ?? next,
+                              f.id,
+                            ];
+                            AppStore.I.setTrackFolders(t.id, restored);
+                            try {
+                              setSheetState(() {});
+                            } catch (_) {/* sheet already closed */}
+                          },
+                        );
+                      }
                     },
                     title: Text('${f.emoji} ${f.name}'),
                   ),
@@ -693,7 +711,7 @@ Future<void> showFolderMenu(BuildContext context, Folder f,
 Future<bool> confirmDeleteFolder(BuildContext context, Folder f) async {
   final store = AppStore.I;
   if (!store.confirmPlaylistDelete) {
-    store.deleteFolder(f.id);
+    _deleteFolderWithUndo(context, f);
     return true;
   }
   var skipNext = false;
@@ -758,8 +776,25 @@ Future<bool> confirmDeleteFolder(BuildContext context, Folder f) async {
   );
   if (ok != true) return false;
   if (skipNext) store.setConfirmPlaylistDelete(false);
-  store.deleteFolder(f.id);
+  _deleteFolderWithUndo(context, f);
   return true;
+}
+
+/// Deletes a playlist and offers the standard 3.5 s Undo. Both the confirmed
+/// and the silent path go through here so a deletion is never unrecoverable.
+void _deleteFolderWithUndo(BuildContext context, Folder f) {
+  final store = AppStore.I;
+  final trackIds = [
+    for (final t in store.tracks)
+      if (t.folderIds.contains(f.id)) t.id,
+  ];
+  store.deleteFolder(f.id);
+  if (!context.mounted) return;
+  showUndoToast(
+    context,
+    '"${f.name}" deleted. Audios stayed in your library.',
+    onUndo: () => store.restoreFolder(f, trackIds),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -843,10 +878,12 @@ const List<_GuideEntry> _guideSteps = [
   _GuideEntry(
     Icons.play_circle_outline_rounded,
     'Play',
-    'Tap a song to start. Tap the bar at the bottom for the full player. Press '
-        'and hold a song to rename, move, remove or delete it. Playback also '
-        'appears in the notification shade and on the lock screen.',
-    ['play', 'player', 'notification', 'lock screen', 'rename'],
+    'Tap a song to open the player. The small play button on the right of a '
+        'list row, or under the artwork in grid view, starts that audio '
+        'without leaving the list. Press and hold a song to rename, move, '
+        'remove or delete it. Playback also appears in the notification shade '
+        'and on the lock screen.',
+    ['play', 'player', 'notification', 'lock screen', 'rename', 'grid', 'list'],
   ),
   _GuideEntry(
     Icons.folder_rounded,
@@ -855,6 +892,81 @@ const List<_GuideEntry> _guideSteps = [
         'manager and it shows up here. Reinstall the app, link the same folder, '
         'and your playlists come back.',
     ['files', 'storage', 'folder', 'reinstall', 'download'],
+  ),
+  _GuideEntry(
+    Icons.shuffle_rounded,
+    'Shuffle and loops',
+    'Shuffle plays every audio in the current list once before anything '
+        'repeats. The next pass is dealt as a fresh order, never the same one. '
+        'Loop modes (off, smart, custom, ∞) live on the player page; loop '
+        'ends are gapless, with no stutter at the wrap.',
+    ['shuffle', 'repeat', 'loop', 'cycle', 'order', 'gapless', 'stutter'],
+  ),
+  _GuideEntry(
+    Icons.volume_up_rounded,
+    'Volume and ads',
+    'Tap the speaker icon to mute, tap again to restore the level. Dragging '
+        'the slider to 0 flips it to muted too. On the Free plan a banner sits '
+        'at the bottom of the full player, clear of the navigation bar; coins '
+        'or Pro remove ads.',
+    ['volume', 'mute', 'speaker', 'ad', 'banner', 'free'],
+  ),
+  _GuideEntry(
+    Icons.restore_rounded,
+    'Staying where you are',
+    'Tapping the mini bar opens the full player without starting playback. '
+        'Removing or deleting the audio that is playing keeps the player page '
+        'open. Removing an audio from a playlist happens instantly — use Undo '
+        'if you change your mind.',
+    ['mini player', 'remove', 'playlist', 'undo', 'player page'],
+  ),
+  _GuideEntry(
+    Icons.restore_rounded,
+    'After a reinstall',
+    'Link the audios folder again and your library, playlists and folder '
+        'membership come back from the copy saved inside it. Android also '
+        'forgets the folders you imported files from: ReelTunes asks for them '
+        'one by one, and you can skip and reconnect later from Settings → '
+        'Storage. If you had removed audios, it offers Add all or Keep them '
+        'out — nothing is guessed.',
+    ['reinstall', 'restore', 'folder', 'access', 'permission', 'removed',
+      'add all', 'reconnect'],
+  ),
+  _GuideEntry(
+    Icons.undo_rounded,
+    'Undo a removal',
+    'Removing an audio from ReelTunes, taking it out of a playlist or '
+        'deleting it shows an Undo bar for 3.5 seconds. Deleting waits until '
+        'the bar goes away before touching the file, so Undo always works. '
+        'This appears even when confirmations are turned off.',
+    ['undo', 'remove', 'delete', 'playlist', 'toast', 'mistake'],
+  ),
+  _GuideEntry(
+    Icons.phone_in_talk_outlined,
+    'Calls and background',
+    'Keep playing during calls makes audio continue through a call. When '
+        'nothing is playing, the phone may still stop background apps to free '
+        'memory; your library and position are saved, so reopening ReelTunes '
+        'returns where you were. On some phones, allow Auto-launch and '
+        'background activity for ReelTunes in the system settings.',
+    ['call', 'background', 'killed', 'memory', 'resume', 'battery'],
+  ),
+  _GuideEntry(
+    Icons.timer_rounded,
+    'Sleep timer',
+    'Free users get a fixed 30-minute sleep timer: playback stops after half '
+        'an hour. Pro users can pick 60 min, 90 min, 2 h, 3 h, or set a custom '
+        'time. Tap the timer icon beside the volume slider on the player page. '
+        'Free users starting the timer see an ad first.',
+    ['sleep', 'timer', '30 minutes', 'pro', 'custom', 'stop'],
+  ),
+  _GuideEntry(
+    Icons.waves_rounded,
+    'Live waveform',
+    'A small animated waveform shows below the audio name on the player page '
+        'and above the mini bar while audio plays. Turn it off in Settings → '
+        'Show waveform, or long-press the waveform itself. On by default.',
+    ['waveform', 'visualizer', 'player', 'mini bar', 'settings'],
   ),
 ];
 
@@ -921,7 +1033,12 @@ class _GuideSheetState extends State<_GuideSheet> {
                       style:
                           TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 4),
-                  const Text('No account needed. Your audios stay on this phone.'),
+                  const Text(
+                    'ReelTunes is your personal audio player. Save reels, links '
+                    'and files from your phone, organize them into playlists, '
+                    'and play them with shuffle, loops, a sleep timer and a live '
+                    'waveform. Nothing leaves your device.',
+                  ),
                   const SizedBox(height: 14),
                   TextField(
                     controller: _search,
@@ -1066,11 +1183,15 @@ class PlayerSheet extends StatefulWidget {
   /// shuffle-played straight from the folder menu. initState then only
   /// renders, it never re-issues play().
   final bool startPlayback;
+  /// Hero prefix of the widget the page was opened from ('lib-', 'mini-', …).
+  /// The cover morphs out of that card instead of the page appearing flat.
+  final String? heroPrefix;
   const PlayerSheet(
       {super.key,
       required this.track,
       required this.contextTracks,
-      this.startPlayback = true});
+      this.startPlayback = true,
+      this.heroPrefix});
   @override
   State<PlayerSheet> createState() => _PlayerSheetState();
 }
@@ -1137,21 +1258,30 @@ class _PlayerSheetState extends State<PlayerSheet> {
                 ),
               ]),
               SizedBox(height: mq.height * 0.008),
-              CoverArt(
-                seed: t.id,
-                size: art,
-                glow: true,
+              Hero(
+                // Tag follows the cover actually on screen, so a page opened
+                // from the mini bar while another audio plays still morphs from
+                // the right widget (or not at all — never a duplicate tag).
+                tag: '${widget.heroPrefix ?? 'player-'}${t.id}',
+                child: CoverArt(
+                  seed: t.id,
+                  size: art,
+                  glow: true,
+                ),
               ),
               SizedBox(height: mq.height * 0.02),
-              Text(t.title,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleLarge
-                      ?.copyWith(fontWeight: FontWeight.w600)),
+              // Continuous-roll marquee for long audio names: one row, keeps
+              // scrolling left until the name has fully passed, then rests.
+              _AudioMarquee(text: t.title),
               Text('from ${t.source}',
                   style: Theme.of(context).textTheme.bodySmall),
               const SizedBox(height: 8),
+              // Live waveform: sits below the name, above the playback line.
+              // Only draws when audio is actually playing and the user hasn't
+              // turned it off in Settings.
+              if (AppStore.I.showWaveform && player.playing)
+                _WaveformBar(),
+              const SizedBox(height: 6),
               // Duration MUST come from the engine stream: right after the
               // first play the total is briefly unknown, and reading
               // player.duration once left the sheet at 0:00 for the whole
@@ -1194,15 +1324,25 @@ class _PlayerSheetState extends State<PlayerSheet> {
                     player.volume > 0
                         ? Icons.volume_up_rounded
                         : Icons.volume_off_rounded,
-                    color: player.volume > 0
-                        ? scheme.primary
-                        : scheme.onSurfaceVariant,
+                    color: kNeonBlue,
                   ),
                 ),
+                // Sleep timer: free users get a fixed 30 minutes; Pro users can
+                // pick presets or set a custom time. Tapping while armed
+                // disarms it. Free users changing the time are asked to upgrade.
+                _SleepTimerButton(),
                 Expanded(
-                  child: Slider(
-                    value: player.volume.clamp(0.0, 1.0),
-                    onChanged: (v) => player.setVolume(v),
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      activeTrackColor: kNeonBlue,
+                      thumbColor: kNeonBlue,
+                      inactiveTrackColor: scheme.onSurfaceVariant
+                          .withValues(alpha: 0.25),
+                    ),
+                    child: Slider(
+                      value: player.volume.clamp(0.0, 1.0),
+                      onChanged: (v) => player.setVolume(v),
+                    ),
                   ),
                 ),
                 SizedBox(
@@ -1210,7 +1350,7 @@ class _PlayerSheetState extends State<PlayerSheet> {
                   child: Text('${(player.volume * 100).round()}%',
                       textAlign: TextAlign.end,
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant)),
+                          color: kNeonBlue, fontWeight: FontWeight.w600)),
                 ),
               ]),
               const SizedBox(height: 4),
@@ -1425,6 +1565,7 @@ Future<void> openPlayerPage(
   required Track track,
   required List<Track> contextTracks,
   bool startPlayback = true,
+  String? heroPrefix,
 }) {
   return Navigator.of(context).push(
     MaterialPageRoute<void>(
@@ -1441,6 +1582,7 @@ Future<void> openPlayerPage(
           track: track,
           contextTracks: contextTracks,
           startPlayback: startPlayback,
+          heroPrefix: heroPrefix,
         ),
         // Free tier only: AdBanner renders zero height for Pro, so this is
         // simply the empty strip under the controls filled in. The SafeArea +
@@ -1506,6 +1648,272 @@ class _RangeStepper extends StatelessWidget {
       IconButton(onPressed: () => _bump(-1), icon: const Icon(Icons.remove)),
       IconButton(onPressed: () => _bump(1), icon: const Icon(Icons.add)),
     ]);
+  }
+}
+
+/// One-row marquee that continuously rolls a long audio name from right to
+/// left until it has fully passed, then rests. Short names stay still.
+class _AudioMarquee extends StatefulWidget {
+  final String text;
+  const _AudioMarquee({required this.text});
+
+  @override
+  State<_AudioMarquee> createState() => _AudioMarqueeState();
+}
+
+class _AudioMarqueeState extends State<_AudioMarquee>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+  double _width = 0;
+  double _textWidth = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 10),
+    )..repeat(reverse: false);
+  }
+
+  @override
+  void didUpdateWidget(_AudioMarquee old) {
+    super.didUpdateWidget(old);
+    if (old.text != widget.text) {
+      _c.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _width = constraints.maxWidth;
+        return SizedBox(
+          width: _width,
+          child: AnimatedBuilder(
+            animation: _c,
+            builder: (context, _) {
+              return IntrinsicWidth(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Pad so the name starts at the right edge and rolls left.
+                    Transform.translate(
+                      offset: Offset(-_c.value * (_textWidth + _width), 0),
+                      child: Text(
+                        widget.text,
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: kNeonBlue,
+                        ),
+                      ),
+                    ),
+                    // Spacer so the end of the name clears before restarting.
+                    SizedBox(width: _width),
+                  ],
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Animated waveform bar: smooth animated bars that look like they respond to
+/// audio. Only draws while playback is on.
+class _WaveformBar extends StatefulWidget {
+  const _WaveformBar();
+
+  @override
+  State<_WaveformBar> createState() => _WaveformBarState();
+}
+
+class _WaveformBarState extends State<_WaveformBar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final barW = 4.0;
+    final gap = 3.0;
+    final count = 16;
+    return SizedBox(
+      height: 28,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: List.generate(count, (i) {
+          // Each bar has its own phase offset within the controller cycle.
+          final phase = (i / count) % 1.0;
+          final v = ((_c.value + phase) % 1.0);
+          // Smooth burst shape: rises fast, falls slow.
+          final height = 0.35 + 0.65 * (1 - (v - 0.5).abs() * 2).clamp(0.0, 1.0);
+          return AnimatedContainer(
+            duration: Duration.zero,
+            width: barW,
+            height: 28 * height,
+            margin: EdgeInsets.symmetric(horizontal: gap / 2),
+            decoration: BoxDecoration(
+              color: kNeonBlue,
+              borderRadius: BorderRadius.circular(barW / 2),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+}
+
+/// Sleep timer button shown beside the volume slider.
+///
+/// Free users: fixed 30 minutes. Changing the time prompts an upgrade to Pro
+/// (and shows an ad if they actually start it). Pro users pick from presets
+/// (60 min, 90 min, 2 h, 3 h, custom) or set any time.
+class _SleepTimerButton extends StatefulWidget {
+  const _SleepTimerButton();
+
+  @override
+  State<_SleepTimerButton> createState() => _SleepTimerButtonState();
+}
+
+class _SleepTimerButtonState extends State<_SleepTimerButton> {
+  @override
+  Widget build(BuildContext context) {
+    final store = AppStore.I;
+    final armed = store.sleepTimerOn;
+    final mins = store.sleepTimerMinutes;
+    final isPro = Entitlements.I.isPro;
+
+    return IconButton(
+      visualDensity: VisualDensity.compact,
+      tooltip: armed ? 'Sleep timer on ($mins min)' : 'Sleep timer',
+      icon: Icon(
+        armed ? Icons.timer : Icons.timer_outlined,
+        color: armed ? kNeonBlue : null,
+      ),
+      onPressed: () async {
+        // Toggle off if armed.
+        if (armed) {
+          store.setSleepTimerOn(false);
+          return;
+        }
+
+        // Not armed: free users can only use 30 minutes. Changing it needs Pro.
+        if (!isPro) {
+          final choose = await showDialog<bool>(
+            context: context,
+            builder: (dialogCtx) => AlertDialog(
+              title: const Text('Sleep timer'),
+              content: const Text(
+                'Free users get a fixed 30-minute sleep timer. Want a custom '
+                'time? Upgrade to Pro.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogCtx, false),
+                  child: const Text('30 minutes'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogCtx, true),
+                  child: const Text('Upgrade to Pro'),
+                ),
+              ],
+            ),
+          );
+          if (choose == true) {
+            showPaywallSheet(context, reason: 'Custom sleep timer is Pro');
+            return;
+          }
+          // Start the free 30-minute timer and show an ad.
+          store.setSleepTimerMinutes(30);
+          store.setSleepTimerOn(true);
+          unawaited(Ads.I.showDownloadAd());
+          return;
+        }
+
+        // Pro: preset picker.
+        final picked = await showDialog<int?>(
+          context: context,
+          builder: (dialogCtx) => AlertDialog(
+            title: const Text('Sleep timer'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Pick how long before playback stops:'),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final m in [30, 60, 90, 120, 180])
+                      ChoiceChip(
+                        label: Text(
+                          m < 60 ? '$m min' : '${m ~/ 60} h',
+                        ),
+                        selected: store.sleepTimerMinutes == m,
+                        onSelected: (_) => Navigator.pop(dialogCtx, m),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                const Text('Or set a custom time:'),
+                const SizedBox(height: 8),
+                TextField(
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Minutes',
+                    border: OutlineInputBorder(),
+                  ),
+                  controller: TextEditingController(
+                      text: store.sleepTimerMinutes.toString()),
+                  onSubmitted: (v) => Navigator.pop(dialogCtx,
+                      int.tryParse(v) ?? store.sleepTimerMinutes),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx, null),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogCtx,
+                    store.sleepTimerMinutes),
+                child: const Text('Start'),
+              ),
+            ],
+          ),
+        );
+        if (picked != null && picked > 0) {
+          store.setSleepTimerMinutes(picked);
+          store.setSleepTimerOn(true);
+        }
+      },
+    );
   }
 }
 

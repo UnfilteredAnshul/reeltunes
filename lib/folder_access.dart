@@ -54,10 +54,16 @@ class FolderSaveResult {
   const FolderSaveResult({required this.uri, required this.name});
 }
 
+/// A SAF tree the user granted while importing (not the audios folder).
+class LinkedTree {
+  final String uri;
+  final String name;
+  const LinkedTree({required this.uri, required this.name});
+}
+
 class FolderAccess {
   /// Current link state (the grant lives in Android's prefs, not ours).
-  static Future<LinkedFolder> state() async {
-    try {
+  static Future<LinkedFolder> state() async {    try {
       final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>('state');
       if (raw == null || raw['linked'] != true) {
         return const LinkedFolder(linked: false);
@@ -100,6 +106,57 @@ class FolderAccess {
       return await state();
     } on PlatformException {
       return null;
+    }
+  }
+
+  /// Opens the tree picker for a folder the user imported from. [initialUri] is
+  /// the old tree (or document) URI, so the picker lands where the files are.
+  /// Returns null when the user backs out.
+  static Future<LinkedTree?> linkTree({String? initialUri}) async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+          'linkTree', {'initialUri': initialUri});
+      if (raw == null || raw['uri'] == null) return null;
+      return LinkedTree(
+        uri: raw['uri'].toString(),
+        name: raw['name']?.toString() ?? 'Imported files',
+      );
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// Every media file under a tree the user granted earlier.
+  static Future<List<FolderFile>> scanTree(String treeUri) async {
+    try {
+      final rows = await _channel
+              .invokeMethod<List<dynamic>>('scanTree', {'uri': treeUri}) ??
+          const <dynamic>[];
+      return [
+        for (final row in rows)
+          if (row is Map && row['uri'] != null)
+            FolderFile(
+              uri: row['uri'].toString(),
+              name: row['name']?.toString() ?? '',
+              mime: row['mime']?.toString() ?? '',
+              relative: row['relative']?.toString() ?? '',
+              size: (row['size'] as num?)?.toInt() ?? 0,
+              modifiedMs: (row['modified'] as num?)?.toInt() ?? 0,
+            ),
+      ];
+    } on PlatformException {
+      return const [];
+    }
+  }
+
+  /// True while the tree grant is still alive.
+  static Future<bool> probeTree(String treeUri) async {
+    try {
+      return await _channel
+              .invokeMethod<bool>('probeTree', {'uri': treeUri}) ??
+          false;
+    } on PlatformException {
+      return false;
     }
   }
 

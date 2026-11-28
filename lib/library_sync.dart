@@ -34,6 +34,7 @@ class LibrarySync {
     AppStore.I.onLibrarySaved = () async => _scheduleMirror();
     await restoreIfEmpty();
     await sync();
+    await checkSourceFolders();
   }
 
   static Future<void> refreshState() async {
@@ -71,6 +72,7 @@ class LibrarySync {
     await restoreIfEmpty();
     await sync();
     await mirror();
+    await checkSourceFolders();
     return picked;
   }
 
@@ -91,6 +93,7 @@ class LibrarySync {
     await restoreIfEmpty();
     await sync();
     await mirror();
+    await checkSourceFolders();
     return picked;
   }
 
@@ -175,9 +178,10 @@ class LibrarySync {
         source: _sourceOf(f.name),
         path: f.uri,
         fileName: f.name,
-        addedAtMs: f.modifiedMs > 0
-            ? f.modifiedMs
-            : DateTime.now().millisecondsSinceEpoch,
+        sourceTree: '',
+        // A folder drop counts as "added now": that is the moment it appeared
+        // in ReelTunes, and it keeps date order honest across imports.
+        addedAtMs: DateTime.now().millisecondsSinceEpoch + added,
         folderIds: playlist == null ? const [] : [playlist],
       ));
       added++;
@@ -226,7 +230,7 @@ class LibrarySync {
     final store = AppStore.I;
     final prefix = folder.uri ?? '';
     final payload = {
-      'v': 1,
+      'v': 2,
       // Survives uninstall with the folder, so a reinstall cannot restart the
       // 7-day trial (docs/free-vs-pro.md §7).
       'trialStartMs': Entitlements.I.trialStartedAt?.millisecondsSinceEpoch,
@@ -237,11 +241,22 @@ class LibrarySync {
       // reinstall restores what the user already earned.
       'grant': Entitlements.I.codeGrantMirror,
       'folders': [for (final f in store.folders) f.toMap()],
+      // Removed audios must stay removed after a reinstall, and the user must
+      // still be offered a chance to bring them back.
+      'hidden': store.hiddenFileNames,
+      'removed': store.removedTracks,
+      // Folders the user imported from, so access can be re-granted one by one.
+      'importedFolders': [for (final f in store.importedFolders) f.toMap()],
       'tracks': [
         for (final t in store.tracks)
-          if (prefix.isEmpty || t.path.startsWith(prefix) || t.fileName.isNotEmpty)
+          if (prefix.isEmpty ||
+              t.path.startsWith(prefix) ||
+              t.fileName.isNotEmpty ||
+              t.path.isNotEmpty)
             {
               'name': t.fileName.isNotEmpty ? t.fileName : _nameOf(t.path),
+              'uri': t.path,
+              'tree': t.sourceTree,
               'title': t.title,
               'source': t.source,
               'sourceUrl': t.sourceUrl,
@@ -294,13 +309,49 @@ class LibrarySync {
       ));
     }
 
+    // Files removed before the uninstall stay removed, but their metadata is
+    // kept so the UI can offer "Add all" instead of silently losing them.
+    for (final name in (data['hidden'] as List? ?? const [])) {
+      final n = name?.toString() ?? '';
+      if (n.isNotEmpty && !store.hiddenFileNames.contains(n)) {
+        store.hiddenFileNames.add(n);
+      }
+    }
+    if (data['removed'] is List) {
+      store.removedTracks = [
+        for (final m in data['removed'] as List)
+          if (m is Map) Map<String, dynamic>.from(m),
+      ];
+    }
+    if (data['importedFolders'] is List) {
+      for (final m in data['importedFolders'] as List) {
+        if (m is! Map) continue;
+        final uri = m['uri']?.toString() ?? '';
+        if (uri.isEmpty) continue;
+        if (!store.importedFolders.any((f) => f.uri == uri)) {
+          store.importedFolders.add(SourceFolder(
+            uri: uri,
+            name: m['name']?.toString() ?? 'Imported files',
+          ));
+        }
+      }
+    }
+
     final files = await FolderAccess.scan();
     final byName = {for (final f in files) f.name: f};
     for (final m in (data['tracks'] as List? ?? const [])) {
       if (m is! Map) continue;
       final name = m['name']?.toString() ?? '';
+      final storedUri = m['uri']?.toString() ?? '';
       final file = byName[name];
-      if (file == null) continue;
+      // An imported file lives outside the audios folder; after a reinstall
+      // its grant is gone, but the entry stays so the user can reconnect the
+      // folder and have the path rebuilt. A track that lived in the audios
+      // folder and is no longer there was deleted — do not resurrect it.
+      final inAudios = storedUri.isNotEmpty &&
+          (folder.uri ?? '').isNotEmpty &&
+          storedUri.startsWith(folder.uri!);
+      if (file == null && (storedUri.isEmpty || inAudios)) continue;
       if (store.tracks.length >= Entitlements.I.maxTracks) {
         blocked++;
         continue;
@@ -309,9 +360,10 @@ class LibrarySync {
         id: 't${DateTime.now().microsecondsSinceEpoch}${store.tracks.length}',
         title: m['title']?.toString() ?? _titleOf(name),
         source: m['source']?.toString() ?? _sourceOf(name),
-        path: file.uri,
+        path: file?.uri ?? storedUri,
         fileName: name,
         sourceUrl: m['sourceUrl']?.toString() ?? '',
+        sourceTree: m['tree']?.toString() ?? '',
         durationMs: (m['durationMs'] as num?)?.toInt() ?? 0,
         addedAtMs: (m['addedAtMs'] as num?)?.toInt() ?? 0,
         folderIds: List<String>.from(m['folderIds'] as List? ?? const []),
@@ -319,8 +371,126 @@ class LibrarySync {
     }
     await store.save();
     store.setFolderOverflow(blocked);
+    store.restoreRemovedCount = store.removedTracks.length;
+    store.restorePromptPending = store.removedTracks.isNotEmpty;
     store.refresh();
     return store.tracks.isNotEmpty;
+  }
+
+  // ---- imported folders + removed audios ---------------------------------
+
+  /// Android forgets every per-folder grant on uninstall. Walk the folders the
+  /// user imported from (plus any recorded on a track) and remember which ones
+  /// need reconnecting, so the UI can ask one folder at a time.
+  static Future<void> checkSourceFolders() async {
+    final store = AppStore.I;
+    final candidates = <String, SourceFolder>{
+      for (final f in store.importedFolders) f.uri: f,
+    };
+    for (final t in store.tracks) {
+      if (t.sourceTree.isEmpty) continue;
+      candidates.putIfAbsent(
+        t.sourceTree,
+        () => SourceFolder(uri: t.sourceTree, name: 'Imported files'),
+      );
+    }
+    if (candidates.isEmpty) {
+      store.setLostSourceFolders(const []);
+      return;
+    }
+    final lost = <SourceFolder>[];
+    for (final f in candidates.values) {
+      if (!await FolderAccess.probeTree(f.uri)) lost.add(f);
+    }
+    store.setLostSourceFolders(lost);
+  }
+
+  /// Re-grants one import folder and rewrites every audio that came from it.
+  /// Returns the number of live paths restored, or -1 when the user backs out.
+  static Future<int> relinkSourceFolder(SourceFolder source) async {
+    final picked = await FolderAccess.linkTree(initialUri: source.uri);
+    if (picked == null) return -1;
+    final files = await FolderAccess.scanTree(picked.uri);
+    final byName = {for (final f in files) f.name: f};
+    final store = AppStore.I;
+    var fixed = 0;
+
+    for (final t in store.tracks) {
+      // Legacy imports have no tree recorded; match those by file name only
+      // while the grant is being rebuilt.
+      final sameTree = t.sourceTree == source.uri ||
+          (t.sourceTree.isEmpty && byName.containsKey(t.fileName));
+      if (!sameTree) continue;
+      final file = byName[t.fileName];
+      if (file == null) continue;
+      if (t.path != file.uri) {
+        t.path = file.uri;
+        fixed++;
+      }
+      t.sourceTree = picked.uri;
+    }
+
+    // Removed audios keep their metadata so "Add all" can still find them.
+    for (final m in store.removedTracks) {
+      final tree = m['sourceTree']?.toString() ?? '';
+      if (tree.isNotEmpty && tree != source.uri) continue;
+      final file = byName[m['fileName']?.toString() ?? ''];
+      if (file == null) continue;
+      m['path'] = file.uri;
+      m['sourceTree'] = picked.uri;
+    }
+
+    store.replaceImportedFolder(source.uri, picked.uri, picked.name);
+    store.setLostSourceFolders([
+      for (final f in store.lostSourceFolders)
+        if (f.uri != source.uri) f,
+    ]);
+    await store.save();
+    return fixed;
+  }
+
+  /// "Add all": forgets every removed-file record and brings the files back
+  /// with live paths — a folder rescan for the audios folder, a per-folder
+  /// document lookup for imported files.
+  static Future<int> restoreRemovedAudios() async {
+    final store = AppStore.I;
+    final removed = List<Map<String, dynamic>>.of(store.removedTracks);
+    store.hiddenFileNames = [];
+    store.removedTracks = [];
+    store.restorePromptPending = false;
+    store.restoreRemovedCount = 0;
+    await store.save();
+
+    final addedByScan = await sync();
+
+    var added = 0;
+    final present = <String>{
+      for (final t in store.tracks)
+        if (t.fileName.isNotEmpty) t.fileName.toLowerCase(),
+    };
+    for (final source in List<SourceFolder>.of(store.importedFolders)) {
+      if (!await FolderAccess.probeTree(source.uri)) continue;
+      final files = await FolderAccess.scanTree(source.uri);
+      final byName = {for (final f in files) f.name: f};
+      for (final m in removed) {
+        final name = m['fileName']?.toString() ?? '';
+        if (name.isEmpty || present.contains(name.toLowerCase())) continue;
+        final file = byName[name];
+        if (file == null) continue;
+        if (store.tracks.length >= Entitlements.I.maxTracks) break;
+        store.tracks.add(Track.fromMap({
+          ...m,
+          'path': file.uri,
+          'sourceTree': source.uri,
+          'addedAtMs': DateTime.now().millisecondsSinceEpoch + added,
+        }));
+        present.add(name.toLowerCase());
+        added++;
+      }
+    }
+    await store.save();
+    store.refresh();
+    return addedByScan + added;
   }
 
   // ---- helpers -----------------------------------------------------------

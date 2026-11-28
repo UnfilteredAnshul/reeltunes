@@ -191,8 +191,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(context.pw(5),
-                        context.ph(3.5), context.pw(5), context.ph(18)),
+                    padding: EdgeInsets.fromLTRB(
+                        context.pw(5), context.ph(2.5), context.pw(5),
+                        context.ph(4)),
                     child: Text(
                       'Everything stays on this phone.',
                       textAlign: TextAlign.center,
@@ -451,14 +452,25 @@ class _TrackCard extends StatelessWidget {
       width: width,
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
-        onTap: () => RtPlayer.I.play(track,
-            context: AppStore.I.tracks, playingFrom: 'Home'),
+        onTap: () {
+          RtPlayer.I.play(track, context: AppStore.I.tracks, playingFrom: 'Home');
+          openPlayerPage(
+            context,
+            track: track,
+            contextTracks: const [], // queue already built; player renders only
+            startPlayback: false,
+            heroPrefix: 'home-',
+          );
+        },
         onLongPress: () => showTrackMenu(context, track),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            CoverArt(seed: track.id, size: width, glow: isCurrent),
+            Hero(
+              tag: 'home-${track.id}',
+              child: CoverArt(seed: track.id, size: width, glow: isCurrent),
+            ),
             SizedBox(height: context.rem(0.55)),
             Text(
               track.title,

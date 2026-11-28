@@ -990,6 +990,8 @@ class _TracksView extends StatelessWidget {
               child: _TrackCard(
                   track: list[i],
                   rearrangeMode: store.arrangingTracks,
+                  heroTag: 'lib-${list[i].id}',
+                  onPlay: () => _playInline(list[i]),
                   onTap: store.arrangingTracks
                       ? null
                       : () => _play(list[i], c)),
@@ -1021,6 +1023,8 @@ class _TracksView extends StatelessWidget {
             child: TrackTile(
                 track: t,
                 onTap: () => _play(t, c),
+                onPlay: () => _playInline(t),
+                heroTag: 'lib-${t.id}',
                 all: list,
                 // The handle only appears where dragging is legal: inside a
                 // playlist that is showing its saved Manual order.
@@ -1039,50 +1043,109 @@ class _TracksView extends StatelessWidget {
       c,
       track: t,
       contextTracks: AppStore.I.visibleTracksSorted.toList(),
+      heroPrefix: 'lib-',
     );
+  }
+
+  /// The small play button: switch to this audio immediately, stay on the list.
+  void _playInline(Track t) {
+    RtPlayer.I.play(t, context: AppStore.I.visibleTracksSorted.toList());
   }
 }
 
 class _TrackCard extends StatelessWidget {
   final Track track;
   final VoidCallback? onTap;
+  /// Small play button: starts this audio without opening the player page.
+  final VoidCallback? onPlay;
+  /// Hero tag prefix for the morph into the player page.
+  final String? heroTag;
   /// Grid rearrange mode: long-press starts card drag instead of the menu.
   final bool rearrangeMode;
   const _TrackCard(
-      {required this.track, required this.onTap, this.rearrangeMode = false});
+      {required this.track,
+      required this.onTap,
+      this.onPlay,
+      this.heroTag,
+      this.rearrangeMode = false});
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isCurrent = RtPlayer.I.current?.id == track.id;
+    final art = CoverArt(seed: track.id);
     return Card(
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         onLongPress: rearrangeMode
             ? null
             : () => showTrackMenu(context, track,
                 allowRearrange: AppStore.I.canRearrangeTracks),
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.start,
-            children: [
-              CoverArt(seed: track.id, size: 40),
-              const SizedBox(height: 6),
-              Flexible(
-                child: Text(track.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 13, fontWeight: FontWeight.w600)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // ~70% of the cell is artwork; the rest is the name + play button.
+            Expanded(
+              flex: 7,
+              child: heroTag == null
+                  ? art
+                  : Hero(tag: heroTag!, child: art),
+            ),
+            Expanded(
+              flex: 3,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 4, 4, 2),
+                child: Row(children: [
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(track.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w600)),
+                        Text(track.source,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(fontSize: 10)),
+                        if (track.durationMs > 0)
+                          Text(mmss(track.durationMs),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(fontSize: 9,
+                                      color: kNeonBlue,
+                                      fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: isCurrent ? 'Playing' : 'Play',
+                    iconSize: 20,
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints.tightFor(width: 30, height: 30),
+                    icon: Icon(
+                      isCurrent
+                          ? Icons.graphic_eq
+                          : Icons.play_arrow_rounded,
+                      color:
+                          isCurrent ? scheme.primary : scheme.onSurfaceVariant,
+                    ),
+                    onPressed: onPlay ?? onTap,
+                  ),
+                ]),
               ),
-              Text(track.source,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodySmall
-                      ?.copyWith(fontSize: 11)),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -1149,42 +1212,48 @@ class _ImportFab extends StatelessWidget {
           customBorder: const StadiumBorder(),
           child: TweenAnimationBuilder<double>(
             tween: Tween(begin: 0, end: expanded ? 1 : 0),
-            duration: const Duration(milliseconds: 260),
-            curve: Curves.easeOutCubic,
-            builder: (context, v, _) => Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(width: 16),
-                Icon(Icons.folder_open, color: scheme.onPrimaryContainer),
-                Flexible(
-                  child: ClipRect(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      widthFactor: v,
-                      child: Opacity(
-                        opacity: v,
-                        child: Padding(
-                          padding: const EdgeInsets.only(left: 10, right: 16),
-                          child: Text(
-                            'Import audio',
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                color: scheme.onPrimaryContainer),
+            duration: const Duration(milliseconds: 320),
+            curve: Curves.easeInOutCubic,
+            builder: (context, v, _) {
+              // Label trails the pill opening slightly, so the shape leads and
+              // the text never pops in mid-width.
+              final label =
+                  Curves.easeOutCubic.transform(((v - 0.12) / 0.88).clamp(0.0, 1.0));
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(width: 16),
+                  Icon(Icons.folder_open, color: scheme.onPrimaryContainer),
+                  Flexible(
+                    child: ClipRect(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: v,
+                        child: Opacity(
+                          opacity: label,
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 10, right: 16),
+                            child: Text(
+                              'Import audio',
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.clip,
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onPrimaryContainer),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                // Collapsed: 16 + icon + 16 = 56 (the circle). Expanded: the
-                // label supplies its own 16 px right padding, so this spacer
-                // shrinks to zero and the pill ends right after the text.
-                SizedBox(width: 16 * (1 - v)),
-              ],
-            ),
+                  // Collapsed: 16 + icon + 16 = 56 (the circle). Expanded: the
+                  // label supplies its own 16 px right padding, so this spacer
+                  // shrinks to zero and the pill ends right after the text.
+                  SizedBox(width: 16 * (1 - v)),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -1229,44 +1298,48 @@ class _WatchAdFab extends StatelessWidget {
           customBorder: const StadiumBorder(),
           child: TweenAnimationBuilder<double>(
             tween: Tween(begin: 0, end: expanded ? 1 : 0),
-            duration: const Duration(milliseconds: 260),
-            curve: Curves.easeOutCubic,
-            builder: (context, v, _) => Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(width: 16),
-                busy
-                    ? const SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2.4, color: coinInk))
-                    : const Icon(Icons.smart_display_rounded, color: coinInk),
-                Flexible(
-                  child: ClipRect(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      widthFactor: v,
-                      child: Opacity(
-                        opacity: v,
-                        child: Padding(
-                          padding: const EdgeInsets.only(left: 10, right: 16),
-                          child: Text(
-                            'Watch ad · +${CoinWallet.coinsPerAd}',
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w700, color: coinInk),
+            duration: const Duration(milliseconds: 320),
+            curve: Curves.easeInOutCubic,
+            builder: (context, v, _) {
+              final label =
+                  Curves.easeOutCubic.transform(((v - 0.12) / 0.88).clamp(0.0, 1.0));
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(width: 16),
+                  busy
+                      ? const SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2.4, color: coinInk))
+                      : const Icon(Icons.smart_display_rounded, color: coinInk),
+                  Flexible(
+                    child: ClipRect(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: v,
+                        child: Opacity(
+                          opacity: label,
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 10, right: 16),
+                            child: Text(
+                              'Watch ad · +${CoinWallet.coinsPerAd}',
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.clip,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, color: coinInk),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                SizedBox(width: 16 * (1 - v)),
-              ],
-            ),
+                  SizedBox(width: 16 * (1 - v)),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -1284,17 +1357,27 @@ class TrackTile extends StatelessWidget {
   final List<Track>? all;
   final Widget? handle; // drag handle when rendered inside a reorderable list
   final VoidCallback onTap;
+  /// Small play button: starts this audio without opening the player page.
+  final VoidCallback? onPlay;
+  /// Hero tag prefix for the morph into the player page (unique per source:
+  /// 'lib-', 'search-', …). Null disables the shared-element flight.
+  final String? heroTag;
   const TrackTile(
-      {required this.track, required this.onTap, this.all, this.handle});
+      {required this.track,
+      required this.onTap,
+      this.all,
+      this.handle,
+      this.onPlay,
+      this.heroTag});
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isCurrent = RtPlayer.I.current?.id == track.id;
-    final indicator = isCurrent
-        ? Icon(Icons.graphic_eq, color: scheme.primary, size: 22)
-        : Icon(Icons.play_circle_outline, size: 22,
-            color: scheme.onSurfaceVariant);
+    final art = CoverArt(
+      seed: track.id,
+      size: 44,
+    );
     return ListTile(
       onTap: onTap,
       onLongPress: () => showTrackMenu(context, track),
@@ -1304,16 +1387,20 @@ class TrackTile extends StatelessWidget {
       subtitle: Text(
           '${track.source} · ${track.durationMs > 0 ? mmss(track.durationMs) : '—'}',
           style: Theme.of(context).textTheme.bodySmall),
-      leading: CoverArt(
-        seed: track.id,
-        size: 44,
-      ),
-      trailing: handle == null && !isCurrent
-          ? indicator
-          : handle != null
-              ? Row(mainAxisSize: MainAxisSize.min,
-                  children: [handle!, const SizedBox(width: 8), indicator])
-              : indicator,
+      leading: heroTag == null ? art : Hero(tag: heroTag!, child: art),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (handle != null) ...[handle!, const SizedBox(width: 4)],
+        IconButton(
+          tooltip: isCurrent ? 'Playing' : 'Play',
+          visualDensity: VisualDensity.compact,
+          icon: Icon(
+            isCurrent ? Icons.graphic_eq : Icons.play_circle_outline,
+            size: 22,
+            color: isCurrent ? scheme.primary : scheme.onSurfaceVariant,
+          ),
+          onPressed: onPlay ?? onTap,
+        ),
+      ]),
     );
   }
 }
@@ -1416,7 +1503,8 @@ Future<void> removeTrackFromLibrary(BuildContext context, Track t) async {
             const SizedBox(height: 8),
             Text(
               '"${t.title}" will leave your library. The audio file stays on '
-              'your phone, and importing the folder again brings it back.',
+              'your phone, and you can undo right after or add it back later '
+              'from Settings.',
               style: Theme.of(sheetCtx).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
@@ -1451,11 +1539,20 @@ Future<void> removeTrackFromLibrary(BuildContext context, Track t) async {
     );
     if (ok != true || !context.mounted) return;
   }
+  final index = store.tracks.indexOf(t);
+  final wasLast = store.lastTrackId == t.id;
   store.removeTrackKeepFile(t.id);
   await RtPlayer.I.removeIfCurrent(t.id);
   if (!context.mounted) return;
-  showTopToast(
-      context, 'Removed from ReelTunes. The file is still on your phone.');
+  showUndoToast(
+    context,
+    '"${t.title}" removed from ReelTunes. File kept on your phone.',
+    onUndo: () {
+      store.forgetRemoved(t.fileName);
+      store.insertTrack(t, index);
+      if (wasLast) store.setLastPlayedId(t.id);
+    },
+  );
 }
 
 /// Delete flow honoring the "don't ask again" preference. The audio file is
@@ -1517,18 +1614,48 @@ Future<void> deleteTrackWithConfirm(BuildContext context, Track t) async {
   // live inside the audios folder and are deleted with the track. Files the
   // user referenced from somewhere else are NEVER deleted from their original
   // location — removing from the library only unlists them.
+  //
+  // The file delete is delayed for the undo window: tapping Undo puts the
+  // entry back before anything leaves the disk. If the app dies inside those
+  // 3.5 s the file simply stays, which is the safe direction.
   final root = store.audiosUri;
-  try {
-    if (t.path.startsWith('content://') &&
-        root.isNotEmpty &&
-        t.path.startsWith(root)) {
-      await FolderAccess.delete(t.path);
-    } else if (root.isNotEmpty && t.path.startsWith(root)) {
-      File(t.path).deleteSync();
-    }
-  } catch (_) {}
+  final owned = root.isNotEmpty && t.path.startsWith(root);
+  final index = store.tracks.indexOf(t);
+  final wasLast = store.lastTrackId == t.id;
+  final lastPos = store.lastPositionMs;
   store.removeTrack(t.id);
   await RtPlayer.I.removeIfCurrent(t.id);
+  if (!context.mounted) return;
+
+  var undone = false;
+  final timer = Timer(const Duration(milliseconds: 3800), () async {
+    if (undone) return;
+    // Re-imported inside the undo window: the path is in use again.
+    if (store.tracks.any((x) => x.path == t.path)) return;
+    try {
+      if (!owned) return;
+      if (t.path.startsWith('content://')) {
+        await FolderAccess.delete(t.path);
+      } else {
+        File(t.path).deleteSync();
+      }
+    } catch (_) {}
+  });
+  showUndoToast(
+    context,
+    '"${t.title}" deleted.',
+    onUndo: () {
+      undone = true;
+      timer.cancel();
+      store.insertTrack(t, index);
+      // Deleting the last-played audio also forgot its resume spot; undo puts
+      // both back so the mini bar does not go blank.
+      if (wasLast) {
+        store.setLastPlayedId(t.id);
+        store.setLastPosition(lastPos);
+      }
+    },
+  );
 }
 
 /// Rewarded video → coins. Shared by the Library FAB and the Home action row.
@@ -1679,6 +1806,7 @@ class MiniBar extends StatelessWidget {
             // Opening the page is a look, never a play. The play button on the
             // page starts a remembered track (this used to auto-play on tap).
             startPlayback: false,
+            heroPrefix: 'mini-',
           );
         }
 
@@ -1715,9 +1843,12 @@ class MiniBar extends StatelessWidget {
                           child: Icon(Icons.music_off_outlined,
                               color: scheme.onSurfaceVariant),
                         )
-                      : CoverArt(
-                          seed: t.id,
-                          size: 38,
+                      : Hero(
+                          tag: 'mini-${t.id}',
+                          child: CoverArt(
+                            seed: t.id,
+                            size: 38,
+                          ),
                         ),
                   title: Text(idle ? 'Nothing playing' : t.title,
                       overflow: TextOverflow.ellipsis,
@@ -1858,25 +1989,31 @@ Future<List<Track>> _pickMedia({required bool folder, bool single = false}) asyn
   }
 
   final picked = <Track>[];
+  final trees = <String, String>{};
   for (final raw in rows) {
     if (raw is! Map) continue;
     final uri = raw['uri']?.toString() ?? '';
     final name = raw['name']?.toString() ?? '';
     final ext = _extensionOf(name);
     if (uri.isEmpty || !_mediaExtensions.contains(ext)) continue;
-    final modified = (raw['modified'] as num?)?.toInt() ?? 0;
+    final tree = raw['tree']?.toString() ?? '';
+    final treeName = raw['treeName']?.toString() ?? 'Imported files';
+    if (tree.isNotEmpty) trees[tree] = treeName;
     picked.add(Track(
       id: _trackId(),
       title: _titleFromName(name),
       source: _videoExtensions.contains(ext) ? 'video' : 'file',
       path: uri,
       fileName: name,
+      sourceTree: tree,
       folderIds: const [],
-      // File timestamp, not import time: when a folder holds 200 clips and
-      // the free plan keeps 25, "latest" must mean newest file.
-      addedAtMs:
-          modified > 0 ? modified : DateTime.now().millisecondsSinceEpoch,
+      // Filled in at add time by _addWithinCap: the order in the library is
+      // the order the user added audios, not the file's timestamp.
+      addedAtMs: 0,
     ));
+  }
+  for (final entry in trees.entries) {
+    AppStore.I.addImportedFolder(entry.key, entry.value);
   }
   return picked;
 }
@@ -1885,10 +2022,14 @@ Future<List<Track>> _pickMedia({required bool folder, bool single = false}) asyn
 /// Callers surface the cap; nothing is ever imported past it silently.
 int _addWithinCap(List<Track> picked) {
   var added = 0;
+  final base = DateTime.now().millisecondsSinceEpoch;
   for (final t in picked) {
     if (!Entitlements.I.canAddTracks(AppStore.I.tracks.length)) break;
     // Two files called "Video from Instagram" must stay distinguishable.
     t.title = AppStore.I.uniqueTitle(t.title);
+    // Real add moment, strictly increasing inside one batch, so the newest
+    // import is always on top of "Recently added".
+    t.addedAtMs = base + added;
     AppStore.I.addTrack(t);
     added++;
   }
@@ -1961,10 +2102,9 @@ Future<int> _importPicked(BuildContext? context, List<Track> picked) async {
     if (key.isNotEmpty && !seen.add(key)) continue;
     unique.add(t);
   }
-  // Newest file first. The free cap takes a prefix of this list, so "the
-  // latest 25" stays true no matter what order the picker returned.
-  unique.sort((a, b) => b.addedAtMs.compareTo(a.addedAtMs));
-
+  // Keep the picker's order. The free cap takes a prefix of this list; the
+  // add moment (not the file's timestamp) decides library order, so a re-added
+  // file always lands on top.
   final dupes = unique
       .where((t) => store.trackByFileName(t.fileName) != null)
       .length;

@@ -1,6 +1,8 @@
 // Settings: appearance (system/light/dark), storage location,
 // account/premium entry. Full pro unlocked while we build; gating later.
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -10,6 +12,7 @@ import 'ads.dart';
 import 'billing.dart';
 import 'coins.dart';
 import 'entitlements.dart';
+import 'folder_reauth.dart';
 import 'legal.dart';
 import 'library_sync.dart';
 import 'models.dart';
@@ -106,12 +109,46 @@ class SettingsScreen extends StatelessWidget {
                             : 'Added $n new audio${n == 1 ? '' : 's'}');
                   },
                 ),
+              if (store.importedFolders.isNotEmpty)
+                ListTile(
+                  leading: Icon(store.lostSourceFolders.isEmpty
+                      ? Icons.folder_shared_outlined
+                      : Icons.folder_off_outlined),
+                  title: Text(store.lostSourceFolders.isEmpty
+                      ? 'Imported folders connected'
+                      : 'Reconnect imported folders '
+                          '(${store.lostSourceFolders.length})'),
+                  subtitle: const Text(
+                      'Folders you imported files from. Android forgets their '
+                      'access after a reinstall; reconnect them one by one.'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => reconnectLostFolders(context),
+                ),
+              if (store.removedTracks.isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.restore_rounded),
+                  title: Text(
+                      'Add removed audios back (${store.removedTracks.length})'),
+                  subtitle: const Text(
+                      'Files you removed from ReelTunes are still in your '
+                      'folder. Add them to the library again.'),
+                  onTap: () async {
+                    final n = await LibrarySync.restoreRemovedAudios();
+                    if (!context.mounted) return;
+                    showTopToast(
+                        context,
+                        n == 0
+                            ? 'Those files are no longer in your folder.'
+                            : 'Added $n audio${n == 1 ? '' : 's'} back');
+                  },
+                ),
               ListTile(
                 title: const Text('Uninstall and your library'),
                 subtitle: Text(store.audiosLinked
-                    ? 'Your audio files and a copy of your playlists stay in '
-                        'that folder. Reinstall, link the same folder, and '
-                        'everything comes back.'
+                    ? 'Your audio files, playlists and the folders you imported '
+                        'from are remembered in that folder. Reinstall, link the '
+                        'same folder, then reconnect each import folder when '
+                        'asked — your playlists and audios come back.'
                     : 'Audio files stay where they are. Link the folder after '
                         'reinstalling to get your playlists back.'),
               ),
@@ -165,6 +202,33 @@ class SettingsScreen extends StatelessWidget {
                         'Default is off; whatever you pick is absolute.'),
                 value: store.surviveRecentsSwipe,
                 onChanged: (v) => store.setSurviveRecentsSwipe(v),
+              ),
+              SwitchListTile(
+                title: const Text('Show waveform'),
+                subtitle: const Text(
+                    'Animated waveform below the audio name on the player '
+                        'page and above the mini bar while audio plays. Off '
+                        'hides it everywhere.'),
+                value: store.showWaveform,
+                onChanged: (v) => store.setShowWaveform(v),
+              ),
+              SwitchListTile(
+                title: const Text('Sleep timer'),
+                subtitle: Text(
+                    'Stops playback after the set time. Free: fixed 30 minutes '
+                    '(${store.sleepTimerMinutes} min). Pro: presets and '
+                    'custom time. Currently '
+                    '${store.sleepTimerOn ? 'on' : 'off'}.'),
+                value: store.sleepTimerOn,
+                onChanged: (v) async {
+                  if (v && !Entitlements.I.isPro) {
+                    store.setSleepTimerMinutes(30);
+                    store.setSleepTimerOn(true);
+                    unawaited(Ads.I.showDownloadAd());
+                  } else {
+                    store.setSleepTimerOn(v);
+                  }
+                },
               ),
               const _Section('Privacy'),
               const _AdPrivacyTile(),

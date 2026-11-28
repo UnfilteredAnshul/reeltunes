@@ -325,6 +325,12 @@ class RtPlayer extends ChangeNotifier {
             ? 'All'
             : (AppStore.I.folderById(AppStore.I.selectedFolderId!)?.name ??
                 'All'));
+    // Fresh launch: the mini bar offers the last audio. Start it where the
+    // user left off instead of at 0:00. Tapping any row while a track is
+    // already loaded still restarts from the beginning.
+    final resumeAtMs = current == null && t.id == AppStore.I.lastTrackId
+        ? AppStore.I.lastPositionMs
+        : 0;
     _markManualAdvance();
     final inQueue = queue.indexWhere((x) => x.id == t.id);
 
@@ -377,7 +383,7 @@ class RtPlayer extends ChangeNotifier {
       queueIndex = 0;
     }
     current = queue[queueIndex];
-    return _startCurrent();
+    return _startCurrent(resumeAtMs: resumeAtMs);
   }
 
   /// Local files play from their path; SAF/content URIs (files imported
@@ -391,7 +397,7 @@ class RtPlayer extends ChangeNotifier {
 
   /// Loads the (shuffled) queue as one audio source so the media session has
   /// next/previous context, then starts at queueIndex.
-  Future<void> _startCurrent() async {
+  Future<void> _startCurrent({int resumeAtMs = 0}) async {
     try {
       await _whenReady();
     } catch (e) {
@@ -413,6 +419,11 @@ class RtPlayer extends ChangeNotifier {
         sources,
         initialIndex: queueIndex.clamp(0, sources.length - 1),
       );
+      if (resumeAtMs > 0) {
+        try {
+          await _ap!.seek(Duration(milliseconds: resumeAtMs));
+        } catch (_) {/* a shorter file just starts at the head */}
+      }
       _rememberDuration(t);
       // Draw this track's loop count AFTER loading, so the engine duration
       // (and therefore Smart's short-clip boost) is already known.
@@ -541,9 +552,19 @@ class RtPlayer extends ChangeNotifier {
     await _whenReady();
     _stopHold();
     _wasPlayingBeforeInterruption = false;
+    savePosition();
     await _ap!.pause();
     _pushMediaState();
     _silentFire();
+  }
+
+  /// Writes the current spot to prefs. Called when the app goes to the
+  /// background: if Android kills the process while another app is in front,
+  /// the mini bar's "resume" starts from this point instead of 0:00.
+  void savePosition() {
+    final ap = _ap;
+    if (ap == null || current == null) return;
+    AppStore.I.setLastPosition(ap.position.inMilliseconds);
   }
 
   /// Notification "stop"/swipe-away: pause and drop the controls.
@@ -552,6 +573,7 @@ class RtPlayer extends ChangeNotifier {
     await _whenReady();
     _stopHold();
     _wasPlayingBeforeInterruption = false;
+    savePosition();
     await _ap!.pause();
     await PlaybackNotification.clear();
     _silentFire();

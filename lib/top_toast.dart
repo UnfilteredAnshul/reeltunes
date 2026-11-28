@@ -26,6 +26,7 @@ void showTopToast(
   bool error = false,
   String? actionLabel,
   VoidCallback? onAction,
+  Duration? duration,
 }) {
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
@@ -41,6 +42,7 @@ void showTopToast(
       error: error,
       actionLabel: actionLabel,
       onAction: onAction,
+      durationMs: duration?.inMilliseconds,
       onDone: () {
         if (_active == entry) {
           _active = null;
@@ -53,11 +55,29 @@ void showTopToast(
   overlay.insert(entry);
 }
 
+/// The 3.5 s "Undo" toast used after any removal. Shown whether or not the
+/// user has confirmations turned on, because undo is the safety net that makes
+/// turning confirmations off comfortable.
+void showUndoToast(
+  BuildContext context,
+  String message, {
+  required VoidCallback onUndo,
+}) {
+  showTopToast(
+    context,
+    message,
+    actionLabel: 'Undo',
+    onAction: onUndo,
+    duration: const Duration(milliseconds: 3500),
+  );
+}
+
 class _TopToast extends StatefulWidget {
   final String message;
   final bool error;
   final String? actionLabel;
   final VoidCallback? onAction;
+  final int? durationMs;
   final VoidCallback onDone;
   const _TopToast({
     required this.message,
@@ -65,6 +85,7 @@ class _TopToast extends StatefulWidget {
     this.error = false,
     this.actionLabel,
     this.onAction,
+    this.durationMs,
   });
 
   @override
@@ -84,7 +105,9 @@ class _TopToastState extends State<_TopToast>
     super.initState();
     _c.forward();
     _timer = Timer(
-      Duration(milliseconds: widget.actionLabel == null ? 2600 : 4600),
+      Duration(
+          milliseconds: widget.durationMs ??
+              (widget.actionLabel == null ? 2600 : 4600)),
       _leave,
     );
   }

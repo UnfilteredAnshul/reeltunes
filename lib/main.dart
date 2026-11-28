@@ -11,6 +11,7 @@ import 'consent.dart';
 import 'cover_art.dart';
 import 'entitlements.dart';
 import 'error_report.dart';
+import 'folder_reauth.dart';
 import 'library.dart';
 import 'library_sync.dart';
 import 'models.dart';
@@ -133,10 +134,22 @@ class _RootScreenState extends State<RootScreen>
   int _selectedIndex = 0;
   bool _relinkPromptShown = false;
 
+  /// A share intent that arrived before the first frame was ready (cold start
+  /// or a share while the app was still booting). It is shown once the UI can
+  /// take a bottom sheet instead of being dropped.
+  String? _pendingShareUrl;
+  String _lastShareUrl = '';
+  DateTime _lastShareAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _shareSheetOpen = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Attach BEFORE the async boot below: a warm-start share arrives on the
+    // stream within milliseconds. Attaching only after the 1.4 s splash was
+    // what made the link sheet seem to need an app restart.
+    _listenShareIntents();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       const minSplash = Duration(milliseconds: 1400);
       await Future.wait([
@@ -168,7 +181,6 @@ class _RootScreenState extends State<RootScreen>
       unawaited(Ads.I.init());
       // Notification service: scheduled perk / Pro expiry alerts.
       unawaited(NotificationService.I.init());
-      _listenShareIntents();
       if (!mounted) return;
       if (!AppStore.I.audiosLinked) {
         await showModalBottomSheet(
@@ -184,9 +196,8 @@ class _RootScreenState extends State<RootScreen>
       // Folder is set up: ask once whether to start the 7-day trial or stay
       // free. Choosing free permanently forfeits the trial.
       await _maybeTrialChoice();
-      // A folder whose grant was dropped makes every audio unplayable; ask for
-      // the same folder right away instead of failing on the first tap.
-      unawaited(_maybePromptRelink());
+      // A share that landed while the splash was up waits here.
+      _maybeShowPendingShare();
       // Play in-app update: if the tester's track has a newer build, offer to
       // install it. No-op for sideloaded builds and when Play is up to date.
       unawaited(checkForPlayUpdate(context));
@@ -196,8 +207,10 @@ class _RootScreenState extends State<RootScreen>
       // App-open ad (Free only, max once per 4 h). It waits briefly for the
       // preloaded unit and silently gives up when there is no fill.
       unawaited(Ads.I.maybeShowAppOpen());
-      // 3-day / 1-day nudge, once each. Never stacked on the first-run sheet.
-      if (AppStore.I.audiosLinked) _maybeTrialReminder();
+      // Reminder first, then reinstall recovery, so two dialogs never stack:
+      // reconnect the audios folder if its grant lapsed, then the imported
+      // folders one by one, then the removed-audios offer.
+      unawaited(_afterLaunchPrompts());
     });
   }
 
@@ -244,6 +257,37 @@ class _RootScreenState extends State<RootScreen>
     }
   }
 
+  /// Launch prompts run in a fixed order, one after another: the trial nudge
+  /// first (it is time-sensitive), then the folder/removed-audio recovery.
+  Future<void> _afterLaunchPrompts() async {
+    if (AppStore.I.audiosLinked) await _maybeTrialReminder();
+    if (!mounted) return;
+    await _recoverAfterBoot();
+  }
+
+  /// Reinstall recovery runs after the audios-folder relink prompt, so two
+  /// dialogs never fight for the same frame and "Add all" cannot run before
+  /// the folder that holds the files is back.
+  Future<void> _recoverAfterBoot() async {
+    await _maybePromptRelink();
+    if (!mounted) return;
+    await _recoverAfterReinstall();
+  }
+
+  /// Reinstall recovery, in order: reconnect imported folders (skippable, one
+  /// dialog each), then offer to bring back audios the user had removed. Both
+  /// are no-ops on a normal launch.
+  Future<void> _recoverAfterReinstall() async {
+    if (!mounted) return;
+    await LibrarySync.checkSourceFolders();
+    if (!mounted) return;
+    if (AppStore.I.lostSourceFolders.isNotEmpty) {
+      await reconnectLostFolders(context, checkFirst: false);
+    }
+    if (!mounted) return;
+    await promptRestoreRemoved(context);
+  }
+
   /// Shows the trial-ending sheet when one is due and marks it as seen.
   Future<void> _maybeTrialReminder() async {
     final due = Entitlements.I.dueTrialReminder;
@@ -263,6 +307,13 @@ class _RootScreenState extends State<RootScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Going away: bookmark the spot in case Android reclaims the process while
+    // another app (Instagram, a call) is in front.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      RtPlayer.I.savePosition();
+    }
     // Coming back from the file manager / another app: files may have been
     // added to the audios folder, so re-scan before the user looks.
     if (state == AppLifecycleState.resumed && ready) {
@@ -275,6 +326,7 @@ class _RootScreenState extends State<RootScreen>
         await _maybeTrialChoice();
         await _maybePromptRelink();
         await PromoEngine.I.syncGrantEffects();
+        _maybeShowPendingShare();
       });
     }
   }
@@ -362,9 +414,18 @@ class _RootScreenState extends State<RootScreen>
   /// link, cold-start or live, and drop the user straight into Add reel.
   Future<void> _listenShareIntents() async {
     try {
+      // Subscribe first: a warm-start intent can arrive before
+      // getInitialIntent() has finished, and the old order dropped it.
+      ri.ReceiveIntent.receivedIntentStream.listen(
+        _handleShareIntent,
+        onError: (Object e) => debugPrint('share intent stream: $e'),
+      );
+    } catch (e) {
+      debugPrint('share intent stream unavailable: $e');
+    }
+    try {
       final initial = await ri.ReceiveIntent.getInitialIntent();
       if (initial != null) _handleShareIntent(initial);
-      ri.ReceiveIntent.receivedIntentStream.listen(_handleShareIntent);
     } catch (e) {
       debugPrint('share intent unavailable: $e');
     }
@@ -376,14 +437,49 @@ class _RootScreenState extends State<RootScreen>
     final text = i.extra?['android.intent.extra.TEXT']?.toString() ?? i.data ?? '';
     final match = RegExp(r'https?://\S+').firstMatch(text)?.group(0);
     if (match == null) return;
+    // The same intent can be reported by both the initial-intent read and the
+    // stream. Showing the sheet twice (or again on every resume) is worse than
+    // ignoring an exact repeat within a few seconds.
+    final now = DateTime.now();
+    if (match == _lastShareUrl &&
+        now.difference(_lastShareAt) < const Duration(seconds: 6)) {
+      return;
+    }
+    _lastShareUrl = match;
+    _lastShareAt = now;
+    if (!mounted || !ready) {
+      _pendingShareUrl = match;
+      return;
+    }
+    _showShareSheet(match);
+  }
+
+  void _maybeShowPendingShare() {
+    final url = _pendingShareUrl;
+    if (url == null || !mounted || !ready) return;
+    _pendingShareUrl = null;
+    _showShareSheet(url);
+  }
+
+  void _showShareSheet(String url) {
     if (!mounted) return;
+    // A second share while the sheet is up is not dropped: it waits for the
+    // first sheet to close, then opens with the newer link.
+    if (_shareSheetOpen) {
+      _pendingShareUrl = url;
+      return;
+    }
+    _shareSheetOpen = true;
     showModalBottomSheet(
       context: context,
       showDragHandle: true,
       useSafeArea: true,
       isScrollControlled: true,
-      builder: (_) => AddReelSheet(initialUrl: match),
-    );
+      builder: (_) => AddReelSheet(initialUrl: url),
+    ).whenComplete(() {
+      _shareSheetOpen = false;
+      _maybeShowPendingShare();
+    });
   }
 }
 
@@ -561,10 +657,17 @@ class _SearchScreenState extends State<SearchScreen> {
                               TrackTile(
                                 track: t,
                                 all: tracks,
+                                heroTag: 'search-${t.id}',
+                                onPlay: () => RtPlayer.I.play(t,
+                                    context: tracks, playingFrom: 'Search'),
                                 onTap: () {
                                   _commit(_q);
-                                  RtPlayer.I.play(t,
-                                      context: tracks, playingFrom: 'Search');
+                                  openPlayerPage(
+                                    context,
+                                    track: t,
+                                    contextTracks: tracks,
+                                    heroPrefix: 'search-',
+                                  );
                                 },
                               ),
                           ],

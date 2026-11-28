@@ -35,6 +35,8 @@ class FolderBridge(
     private val channel = MethodChannel(messenger, CHANNEL)
     var pendingLink: MethodChannel.Result? = null
         private set
+    var pendingTree: MethodChannel.Result? = null
+        private set
 
     init {
         channel.setMethodCallHandler { call, result ->
@@ -51,6 +53,18 @@ class FolderBridge(
                         result,
                         call.argument<Boolean>("preferDefault") == true
                     )
+                    "linkTree" -> launchTreeLink(
+                        result,
+                        call.argument<String>("initialUri")
+                    )
+                    "scanTree" -> {
+                        val uri = call.argument<String>("uri") ?: ""
+                        runAsync(result) { scanTree(uri) }
+                    }
+                    "probeTree" -> {
+                        val uri = call.argument<String>("uri") ?: ""
+                        runAsync(result) { probeTree(uri) }
+                    }
                     "unlink" -> result.success(unlink())
                     "scan" -> runAsync(result) { scan() }
                     "save" -> {
@@ -157,6 +171,74 @@ class FolderBridge(
         }
     }
 
+    /** Opens the tree picker for a folder the user imported from earlier. */
+    fun requestTreeLink(
+        activity: Activity,
+        result: MethodChannel.Result,
+        initialUri: String?,
+    ) {
+        if (pendingTree != null) {
+            result.error("busy", "The folder picker is already open", null)
+            return
+        }
+        pendingTree = result
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+            if (!initialUri.isNullOrBlank() && Build.VERSION.SDK_INT >= 26) {
+                try {
+                    val old = Uri.parse(initialUri)
+                    val initial = if (DocumentsContract.isTreeUri(old)) {
+                        DocumentsContract.buildDocumentUriUsingTree(
+                            old,
+                            DocumentsContract.getTreeDocumentId(old)
+                        )
+                    } else {
+                        old
+                    }
+                    putExtra(DocumentsContract.EXTRA_INITIAL_URI, initial)
+                } catch (_: Exception) {
+                    // A stale URI just means the picker opens at its default.
+                }
+            }
+        }
+        try {
+            activity.startActivityForResult(intent, REQUEST_TREE)
+        } catch (e: Exception) {
+            pendingTree = null
+            result.error("picker_failed", e.message ?: "No file manager available", null)
+        }
+    }
+
+    /** Called from the activity once the import-folder picker returns. */
+    fun onImportTreePicked(resultCode: Int, data: Intent?) {
+        val result = pendingTree ?: return
+        pendingTree = null
+        val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+        if (uri == null) {
+            result.success(null)
+            return
+        }
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        } catch (_: Exception) {
+            // Read-only provider: the scan still works for this session.
+        }
+        result.success(
+            mapOf(
+                "uri" to uri.toString(),
+                "name" to (displayName(uri) ?: "Imported files"),
+            )
+        )
+    }
+
     private fun unlink(): Boolean {
         val uri = treeUri()
         if (uri != null) {
@@ -249,12 +331,52 @@ class FolderBridge(
         val uri = treeUri() ?: return emptyList()
         val rootId = rootDocId() ?: return emptyList()
         val out = ArrayList<Map<String, Any?>>()
-        walk(uri, rootId, out, 0)
+        walk(uri, rootId, rootId, out, 0)
         return out
+    }
+
+    /** Every audio/video file under a tree the user granted while importing. */
+    private fun scanTree(uriString: String): List<Map<String, Any?>> {
+        if (uriString.isBlank()) return emptyList()
+        val uri = try { Uri.parse(uriString) } catch (_: Exception) { return emptyList() }
+        val rootId = try {
+            DocumentsContract.getTreeDocumentId(uri)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val out = ArrayList<Map<String, Any?>>()
+        walk(uri, rootId, rootId, out, 0)
+        return out
+    }
+
+    private fun probeTree(uriString: String): Boolean {
+        if (uriString.isBlank()) return false
+        val uri = try { Uri.parse(uriString) } catch (_: Exception) { return false }
+        val granted = context.contentResolver.persistedUriPermissions.any {
+            it.uri == uri && it.isReadPermission
+        }
+        if (!granted) return false
+        val rootId = try {
+            DocumentsContract.getTreeDocumentId(uri)
+        } catch (_: Exception) {
+            return false
+        }
+        return try {
+            context.contentResolver.query(
+                DocumentsContract.buildChildDocumentsUriUsingTree(uri, rootId),
+                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
+                null,
+                null,
+                null,
+            )?.use { true } ?: false
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun walk(
         treeUri: Uri,
+        rootId: String,
         documentId: String,
         out: MutableList<Map<String, Any?>>,
         depth: Int,
@@ -281,7 +403,7 @@ class FolderBridge(
                 val mime = cursor.getString(2) ?: ""
                 if (name.startsWith(".")) continue
                 if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    walk(treeUri, id, out, depth + 1)
+                    walk(treeUri, rootId, id, out, depth + 1)
                 } else if (isMedia(mime, name)) {
                     out.add(
                         mapOf(
@@ -291,7 +413,7 @@ class FolderBridge(
                             "mime" to mime,
                             "size" to cursor.getLong(4),
                             "modified" to cursor.getLong(3),
-                            "relative" to relativeDir(treeUri, id),
+                            "relative" to relativeDir(treeUri, rootId, id),
                         )
                     )
                 }
@@ -300,14 +422,21 @@ class FolderBridge(
     }
 
     /** "PlaylistName" when the file sits in a first-level sub-folder, else "". */
-    private fun relativeDir(treeUri: Uri, documentId: String): String {
-        val root = rootDocId() ?: return ""
-        val path = DocumentsContract.getDocumentId(
-            DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
-        ).substringAfter(':')
-        val rootPath = DocumentsContract.getDocumentId(
-            DocumentsContract.buildDocumentUriUsingTree(treeUri, root)
-        ).substringAfter(':')
+    private fun relativeDir(treeUri: Uri, rootId: String, documentId: String): String {
+        val path = try {
+            DocumentsContract.getDocumentId(
+                DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+            ).substringAfter(':')
+        } catch (_: Exception) {
+            return ""
+        }
+        val rootPath = try {
+            DocumentsContract.getDocumentId(
+                DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId)
+            ).substringAfter(':')
+        } catch (_: Exception) {
+            return ""
+        }
         val tail = path.removePrefix(rootPath).trim('/')
         if (!tail.contains('/')) return ""
         return tail.substringBefore('/')
@@ -538,6 +667,15 @@ class FolderBridge(
         requestLink(activity, result, preferDefault)
     }
 
+    private fun launchTreeLink(result: MethodChannel.Result, initialUri: String?) {
+        val activity = context as? Activity
+        if (activity == null) {
+            result.error("no_activity", "Folder picker needs the app window", null)
+            return
+        }
+        requestTreeLink(activity, result, initialUri)
+    }
+
     /**
      * Document URI the picker should start on: ReelTune Audios when it exists
      * (or was just created), otherwise Download (resolveRoot then steps into
@@ -623,6 +761,7 @@ class FolderBridge(
     companion object {
         const val CHANNEL = "com.buildwithanshul.reeltunes/folder"
         const val REQUEST_LIBRARY = 4314
+        const val REQUEST_TREE = 4316
         const val APP_FOLDER = "ReelTune Audios"
         private const val PREFS = "reeltunes_folder"
         private const val KEY_TREE = "tree"

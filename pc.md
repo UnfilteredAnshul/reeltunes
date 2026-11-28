@@ -4,7 +4,7 @@
 - **Name:** ReelTunes · `applicationId com.buildwithanshul.reeltunes` (permanent — cannot change after the first Play upload) · Dart package `reel_tune` · project folder `E:\Projects\ReelTune`.
 - **What it is:** Android Flutter music player for short-form video audio. Paste a TikTok / Instagram Reel / YouTube Shorts link → audio is extracted **on-device** by a bundled CPython + yt-dlp engine → the file is written into the user's own audios folder and played offline with loop/shuffle controls. Also imports existing phone media through SAF (videos play their own audio, nothing copied).
 - **Pitch:** 100% on-device library. No cloud, no login, no user database. The audios folder is the source of truth: drop a song in with a file manager and it appears; uninstall the app and the files plus a portable copy of the playlists stay behind.
-- **Production status (2026-11-24):** live on Google Play (versionCode 11 published). 12 was an internal test-ads upload; **`0.0.6+15` is the current upload candidate**, built with **live ad units** (no `ADMOB_TEST_ADS`). 13/14 existed only as local builds. Privacy policy, terms, Data safety, content rating and ads declarations are done. Open console work: AdMob "limited ad serving", app-ads.txt, UMP consent form.
+- **Production status (2026-11-29):** live on Google Play (versionCode 11 published). `0.0.6+15` was the last upload candidate (versionCode 15). The next production release targets **versionName 1.0.0 / versionCode 16**. Privacy policy, terms, Data safety, content rating and ads declarations are done. Open console work: AdMob "limited ad serving", app-ads.txt, UMP consent form.
 - **Owner's standing rules:** short answers, no emoji; sizes in % / rem / em, px only for borders and shadows; accent `kNeonBlue` `#2C8BFF` on an "Acoustic Blue" dark background; never build or push without being asked; the agent never runs UI tests (no screenshots); never build release with the RevenueCat test key — always `goog_cGOTfYvUekciFKVVNAqpWNosUKV`; bump versionCode **and** versionName on every Play upload.
 
 ## Tech Stack
@@ -71,7 +71,7 @@ None — no account, no login. Playback/library access is anonymous. The plan (F
 Bottom navigation: **Home / Library / Search / More**.
 
 - **RootScreen (main.dart)** — instant `runApp`; store init + ≥1.4 s splash; `LibrarySync.init()`; legal consent gate (`ConsentService.load()` → `showConsentDialog` when `needsAgreement`); first-run `FirstRunSheet` when nothing is linked; share-intent listener; lifecycle observer re-scans and calls `PromoEngine.syncGrantEffects()`; one Play in-app update check per process after launch (`lib/update_check.dart`, silently skipped on sideloaded builds). `IndexedStack` of the 4 nav screens with `BottomNavigationBar` (accent `#2C8BFF`).
-- **HomeScreen** — featured banner, recently played, playlists, import FAB column, "Add reel" FAB. AppBar: Settings + coin shop (Free only).
+- **HomeScreen** — featured banner, recently played, playlists, import FAB column, "Add reel" FAB. AppBar: Settings + coin shop (Free only). Recently played cards use Hero tag `home-` and open the player with `heroPrefix: 'home-'`. Bottom padding tightened so there is no empty scrollable space below "Everything stays on this phone."
 - **LibraryScreen** — always-visible search bar, filter chips, playlist chip strip, tracks list/grid.
 - **SearchScreen** — same library content with search pre-focused.
 - **SettingsScreen** — Appearance, storage, playback (confirmations, keep playing during calls, lower volume for other audio, survive-recents-swipe), privacy (Ad privacy choices), legal, Pro card, redeem code, restore purchases, reminders, debug tiers. **No code dashboard row — admin is web only.**
@@ -86,6 +86,10 @@ Bottom navigation: **Home / Library / Search / More**.
 - RevenueCat wrapper. `init()` (no-op without `RC_ANDROID_KEY`), `refresh()`, `loadOfferings()`, `planView`, `annualSaving`, `packageFor`, `purchase`, `purchasePlan`, `restore`, `_mapError`, `_apply(CustomerInfo)` → `Entitlements.setStoreEntitlement`. `PurchaseReport{success,cancelled,pending,unavailable,failed}`.
 ### lib/models.dart
 - `Track`, `Folder` + JSON; enums `AppThemeMode`, `ViewMode`, `RtLoop`, `SortBy`; `AppStore.I` with tracks/folders, prefs, filters, Free cap (`_freeCapIds`), `hiddenByFreeCap`, `reorderVisibleTracks`, `trackById/BySourceUrl/ByFileName`, `addTrack`, `removeTrackKeepFile`, `removeTrack`, `recentTrackIds` (newest first, dedup, cap 20; seeded from `lastTrackId`), `save()` (local JSON + mirror).
+- `addedAtMs` is the **add moment** (not file mtime); batch imports get `base + added` so the newest import is on top. Removing then re-adding puts the item at the top of "Recently added".
+- `lastPositionMs` + `lastTrackId` persisted in SharedPreferences; written by `RtPlayer.savePosition()` on `paused`/`inactive`/`detached` lifecycle states. `removeTrack` clears both when the removed track was the last-played one.
+- `showWaveform` (default on), `sleepTimerOn`, `sleepTimerMinutes` (default 30) — persisted toggles for the live waveform and sleep timer.
+- `insertTrack` dedups by `fileName` (a folder scan may have re-added the same file while the undo bar was up). `removeTrackKeepFile` records full metadata (`toMap()`) into `removedTracks` so a reinstall can offer "Add all" or "Keep them out". `restoreAllRemoved` brings them back at `base + i` (newest first).
 ### lib/folder_access.dart
 - Dart wrapper for `com.buildwithanshul.reeltunes/folder`: `state`, `link`, `unlink`, `scan`, `save`, `readText`, `writeText`, `delete`; models `LinkedFolder`, `FolderFile`.
 ### lib/library_sync.dart
@@ -96,6 +100,8 @@ Bottom navigation: **Home / Library / Search / More**.
 - Audio focus: `_onInterruption` pauses by default; with "Keep playing during calls" on it holds the pass through a pause-type interruption by re-asserting `play()` every 700 ms (`_callHold`). **Nothing ever resumes on its own** when an interruption ends. A duck (notification / other app) triggers `_reclaimFocus()` (drop + re-request GAIN focus) unless "Lower volume for other audio" is on — that toggle is the notification attenuation fix.
 - `volume` 0..1 (`setVolume`, `toggleMute` with `_volumeBeforeMute`), session-only by design.
 - Pushes title/artist/art/position/playing state into `PlaybackNotification` (Kotlin `PlaybackService`); button callbacks come back through `handleCommand`.
+- `play(t, resumeAtMs:)` — on a fresh launch where nothing is loaded, the remembered track (`lastTrackId`) resumes from `lastPositionMs` instead of 0:00. Tapping any row while a track is loaded restarts from the head.
+- `pause()` / `stopFromSystem()` call `savePosition()` so `lastPositionMs` is bookmarked to prefs when the app goes to the background; a system kill (memory pressure on a call / another app) does not lose the listening spot.
 ### lib/media_notification.dart
 - `PlaybackNotification` — `MethodChannel('com.buildwithanshul.reeltunes/playback')`. `available` flag for Settings diagnostics, `onPlay/onPause/onToggle/onNext/onPrev/onSeek/onStop` callbacks, `show/update/hide`, and `handleCommand`. Dart owns playback; Kotlin owns only the session UI.
 ### lib/ads.dart
@@ -124,9 +130,15 @@ Bottom navigation: **Home / Library / Search / More**.
 - Overlay top toast, single instance, slide+fade, tap to dismiss. `rootMessengerKey`, `reportError` (debugPrint + microtask-deferred single toast), `installErrorReporting`.
 ### lib/library.dart · lib/home_screen.dart · lib/sheets.dart · lib/main.dart · lib/settings_screen.dart
 - Library: chip strip, playlist header/collapse, sort+filter sheet, guide bar, idle FAB, rearrange, track/playlist menus, always-mounted MiniBar, SAF import (`_pickMedia`, `importMediaFiles`, `importMediaFolder`, `importAudioFile`, `_askDuplicateImport`).
+  - **TrackTile / _TrackCard**: artwork takes ~70% of the grid cell (`flex: 7`), name + small play row below. The small play button starts the audio **without** opening the player page; tapping the name/artwork opens it. List rows get the same right-side play button.
+  - **Hero morph**: source-prefixed tags (`lib-`, `home-`, `mini-`, `search-`) so the cover morphs out of the tapped card/mini bar into the player page without duplicate-tag crashes across the always-mounted IndexedStack tabs.
+  - **Delete undo**: the entry is removed immediately, the file delete is delayed 3.8 s, and a 3.5 s Undo toast is shown (even with confirmations off). Undo re-inserts at the old index and restores `lastTrackId`/`lastPositionMs`.
+  - **Grid duration**: `mmss` shows under the source name when known; imported files show `-` until played once (file metadata is not read at import time).
 - Sheets: `AddReelSheet`, `PlayerSheet`, playlist sheets, guide sheet, emoji picker, `showInputSheet`, `showPaywallSheet` (live Play prices, plans, purchase/restore/manage), `showTrialReminderSheet`, `showConsentDialog`.
-- main: `main()`, `RootScreen`, `FirstRunSheet`, `CoinLoader`.
-- settings: guide card, appearance, storage, playback switches, feedback mailto, privacy + terms rows, Pro card, redeem code, restore purchases, reminders, debug tiers (force Pro/Free, trial jump/end/reset, coin balance, "Use test ad units", ads readout).
+  - **PlayerSheet**: `heroPrefix` param; Hero cover follows the track actually on screen (`widget.track.id` when loaded, `t.id` when resuming). Title is a `_AudioMarquee` (continuous right-to-left roll for long names, one row). `_WaveformBar` (animated pulsing bars, only while playing, toggleable in Settings → Show waveform). Sleep timer (`_SleepTimerButton`) beside the volume control: free users get fixed 30 minutes + an ad; Pro users pick 30/60/90 min / 2 h / 3 h / custom. Volume icon + slider recolored to `kNeonBlue`.
+  - **Playlist delete**: both the confirmed and silent ("don't ask") paths go through `_deleteFolderWithUndo` — every deletion has a 3.5 s Undo; audios stay in the library, only the playlist goes away. Playlist membership removal also shows an undo toast.
+  - **Guide**: opening paragraph describes what the app is; entries for Shuffle & Loops, Volume & Ads, Staying where you are, After a reinstall, Undo a removal, Calls and background, Sleep timer, Live waveform.
+- settings: guide card, appearance, storage, playback switches (confirmations, keep playing during calls, lower volume for other audio, survive-recents-swipe, show waveform, sleep timer), feedback mailto, privacy + terms rows, Pro card, redeem code, restore purchases, reminders, debug tiers (force Pro/Free, trial jump/end/reset, coin balance, "Use test ad units", ads readout). Sleep timer: free users locked to 30 minutes + ad on start; Pro toggles on/off and picks presets/custom from the player page.
 ### lib/promo.dart
 - `PromoEngine` (ChangeNotifier): normalise (uppercase, strip `space - _`), local code registry (`promoCodes`), redemption log (`promoLog`, 500 rows), per-device once check (`promoDeviceId`), grant application through `Entitlements.setCodeGrant`. Built-ins `ANSHUL2012` (lifetime Pro, debug only) and `FREEVERSION` (clears store/debug/grant and ends the trial, debug only) live in `kDebugMode` branches and are compiled out of release.
 - `redeem()` posts to the Worker first; the local registry is the offline fallback for codes created on this phone. `syncGrantEffects()` runs on launch/resume: asks `GET /api/grant?code=` and, when the owner pressed **Remove effects**, clears that code grant (`Entitlements.clearCodeGrant` + mirror). A Play purchase and a live trial are never touched. **No admin methods, no admin token, no server cache — all admin work lives in the web dashboard.**
@@ -227,6 +239,13 @@ flutter build apk --release --target-platform android-arm64 --dart-define=RC_AND
 59. **Nested menu was a dead end** — the playlist picker only had swipe-to-dismiss. Added a back arrow (`showFolderPick` returns `true`) that reopens the track menu.
 60. **"Restore effects" did nothing** — the remove path called `clearCodeGrant()`, erasing `grantCode`, so the device could never be matched to the code again. Removing now only sets `grantEffectsRemoved` (grant, code and end time stay on disk); restore flips it off. Installs already hit by the old behaviour are rebuilt from the local redemption log (`_newestRedeemableLogEntry`).
 61. **Play in-app update prompt** — `in_app_update` checks once per process, Play-installed builds only; sideloaded builds and every failure are swallowed. So testers on Play builds get the prompt, local `adb install` builds do not.
+62. **Imported files show `-` duration until first play** — folder imports don't read file metadata at import time; duration comes from the engine stream after play. Grid card now shows `mmss` under the source when known.
+63. **Grid view had no duration display** — artwork is ~70% of the cell (`flex: 7`), name + play row below; `mmss` duration added under the source name when known.
+64. **Waveform + sleep timer added** — `_WaveformBar` below the name / above playback line (only while playing, toggleable in Settings); `_SleepTimerButton` beside volume (free: fixed 30 min + ad; Pro: presets + custom).
+65. **Home screen had empty scrollable space** — bottom padding under "Everything stays on this phone" tightened from 18% to 4% of screen height.
+66. **Volume control recolored** — icon, slider track/thumb, and percentage text now use `kNeonBlue` (`#2C8BFF`).
+67. **Background-death mitigation** — `RtPlayer.savePosition()` writes `lastPositionMs` on `paused`/`inactive`/`detached`; relaunch resumes the remembered track from the bookmarked spot.
+68. **Share-intent race** — `_showShareSheet` queues a second share if one is already open, then shows it after the first closes; no more "sheet doesn't open until restart."
 
 ## Release build (Play)
 - Upload keystore: `android/upload-keystore.jks` (alias `upload`), credentials in `android/key.properties`, both gitignored — **back them up**. Certificate SHA-256: `81:51:D7:9F:B1:00:2B:D4:3D:61:C8:4A:39:AB:0C:82:A7:9D:94:26:48:E0:4E:71:65:00:44:9A:52:E2:CB:05`.
@@ -235,6 +254,7 @@ flutter build apk --release --target-platform android-arm64 --dart-define=RC_AND
   flutter build appbundle --release --dart-define=RC_ANDROID_KEY=goog_cGOTfYvUekciFKVVNAqpWNosUKV
   ```
 - **Current artifact:** `build\app\outputs\bundle\release\app-release.aab` — versionName **0.0.6**, versionCode **15**, package `com.buildwithanshul.reeltunes`, 112.3 MB. Play has 11 live and 12 (internal, test ads); 13/14 were local builds only.
+- **Next production target:** versionName **1.0.0**, versionCode **16** (bump both `versionName` and trailing code in `pubspec.yaml` before every Play upload).
 - Test ad units belong on internal/closed testing and on phone builds (`--dart-define=ADMOB_TEST_ADS=true`). Production gets live units (bug 49).
 - Play updates (same package + signature) keep the SAF grant, so users don't re-link after a normal update.
 

@@ -199,6 +199,10 @@ class MainActivity : FlutterActivity() {
             folder?.onTreePicked(resultCode, data)
             return
         }
+        if (requestCode == FolderBridge.REQUEST_TREE) {
+            folder?.onImportTreePicked(resultCode, data)
+            return
+        }
         if (requestCode != REQUEST_FILES && requestCode != REQUEST_FOLDER) return
         val pending = pendingMedia ?: return
         pendingMedia = null
@@ -283,8 +287,43 @@ class MainActivity : FlutterActivity() {
             // Newest-first import ordering needs a real timestamp. Providers
             // may expose only one of these columns (or neither).
             "modified" to lastModifiedMs(uri),
-            "size" to sizeOf(uri)
+            "size" to sizeOf(uri),
+            // The folder this file came from, so a reinstall can ask for it
+            // again and rebuild the dead content:// path.
+            "tree" to parentTree(uri),
+            "treeName" to parentTreeName(uri)
         )
+    }
+
+    /** SAF tree URI of the folder a picked document lives in, or "". */
+    private fun parentTree(uri: Uri): String = try {
+        val id = DocumentsContract.getDocumentId(uri)
+        val parent = id.substringBeforeLast('/', "")
+        val treeId = if (parent.isEmpty()) {
+            // File at the root of a volume: the folder is the volume root.
+            id.substringBefore(':', "") + ":"
+        } else {
+            parent
+        }
+        if (treeId == ":" || !treeId.contains(':')) {
+            ""
+        } else {
+            DocumentsContract.buildTreeDocumentUri(
+                uri.authority ?: return "",
+                treeId
+            )?.toString() ?: ""
+        }
+    } catch (_: Exception) {
+        ""
+    }
+
+    private fun parentTreeName(uri: Uri): String = try {
+        val id = DocumentsContract.getDocumentId(uri)
+        val parent = id.substringBeforeLast('/', "")
+        val tail = parent.substringAfter(':', parent).substringAfterLast('/')
+        tail.ifBlank { "Imported files" }
+    } catch (_: Exception) {
+        "Imported files"
     }
 
     private fun lastModifiedMs(uri: Uri): Long {
@@ -343,7 +382,14 @@ class MainActivity : FlutterActivity() {
 
     private fun collectTree(treeUri: Uri): List<Map<String, Any?>> {
         val out = ArrayList<Map<String, Any?>>()
-        walkTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri), out, 0)
+        walkTree(
+            treeUri,
+            DocumentsContract.getTreeDocumentId(treeUri),
+            treeUri.toString(),
+            displayName(treeUri) ?: "Imported files",
+            out,
+            0
+        )
         return out
     }
 
@@ -351,6 +397,8 @@ class MainActivity : FlutterActivity() {
     private fun walkTree(
         treeUri: Uri,
         documentId: String,
+        treeKey: String,
+        treeName: String,
         out: MutableList<Map<String, Any?>>,
         depth: Int
     ) {
@@ -376,7 +424,7 @@ class MainActivity : FlutterActivity() {
                 val mime = cursor.getString(2) ?: ""
                 if (name.startsWith(".")) continue
                 if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    walkTree(treeUri, id, out, depth + 1)
+                    walkTree(treeUri, id, treeKey, treeName, out, depth + 1)
                 } else if (isMedia(mime, name)) {
                     out.add(
                         mapOf(
@@ -386,7 +434,9 @@ class MainActivity : FlutterActivity() {
                             "name" to name,
                             "mime" to mime,
                             "modified" to cursor.getLong(3),
-                            "size" to cursor.getLong(4)
+                            "size" to cursor.getLong(4),
+                            "tree" to treeKey,
+                            "treeName" to treeName
                         )
                     )
                 }
