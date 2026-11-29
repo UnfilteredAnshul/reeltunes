@@ -250,6 +250,10 @@ flutter build apk --release --target-platform android-arm64 --dart-define=RC_AND
 70. **Player waveform** — `_WaveformBar` with gradient bars (`kNeonBlue` → darker blue), space always reserved when Settings → Show waveform is on (no layout jump), bars animate only while playing.
 71. **Sleep timer position** — moved from beside the volume slider to beside the advanced looping chips; "Custom range (min-max)x" renamed to just "Custom"; free users get fixed 30 min + ad, Pro users pick presets/custom.
 72. **Volume control** — sleep timer removed from the volume row; icon, slider track/thumb, and percentage text use `kNeonBlue`.
+73. **Waveform is truly live** — each bar oscillates independently with a sine wave (`AnimationController`, 700 ms cycle) so the shape constantly shifts while audio plays, like a live wallpaper.
+74. **Waveform styling** — bars ~75% wider, gradient top white → bottom blue (`kNeonBlue`), height +18% on main player.
+75. **Miniplayer waveform** — waveform spans the top of the miniplayer card when Settings → Show waveform is on; compact short height so it never collides with the free-tier ad banner.
+76. **Waveform toggle** — long-press the waveform on the main player to turn it off (flips `showWaveform` in Settings).
 
 ## Release build (Play)
 - Upload keystore: `android/upload-keystore.jks` (alias `upload`), credentials in `android/key.properties`, both gitignored — **back them up**. Certificate SHA-256: `81:51:D7:9F:B1:00:2B:D4:3D:61:C8:4A:39:AB:0C:82:A7:9D:94:26:48:E0:4E:71:65:00:44:9A:52:E2:CB:05`.
