@@ -1829,14 +1829,6 @@ class MiniBar extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Waveform across the top of the miniplayer when toggled on.
-                // Short height so it never collides with the free-tier ad
-                // banner below the miniplayer.
-                if (AppStore.I.showWaveform)
-                  WaveformBar(
-                    playing: player.playing,
-                    compact: true,
-                  ),
                 ListTile(
                   dense: true,
                   onTap: idle ? null : openPlayer,

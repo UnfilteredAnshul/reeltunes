@@ -960,14 +960,6 @@ const List<_GuideEntry> _guideSteps = [
         'Free users starting the timer see an ad first.',
     ['sleep', 'timer', '30 minutes', 'pro', 'custom', 'stop'],
   ),
-  _GuideEntry(
-    Icons.waves_rounded,
-    'Live waveform',
-    'A small animated waveform shows below the audio name on the player page '
-        'and above the mini bar while audio plays. Turn it off in Settings → '
-        'Show waveform, or long-press the waveform itself. On by default.',
-    ['waveform', 'visualizer', 'player', 'mini bar', 'settings'],
-  ),
 ];
 
 /// Built from the shared catalog so the guide and the error handlers can never
@@ -1036,8 +1028,7 @@ class _GuideSheetState extends State<_GuideSheet> {
                   const Text(
                     'ReelTunes is your personal audio player. Save reels, links '
                     'and files from your phone, organize them into playlists, '
-                    'and play them with shuffle, loops, a sleep timer and a live '
-                    'waveform. Nothing leaves your device.',
+                    'and play them with shuffle, loops, and a sleep timer. Nothing leaves your device.',
                   ),
                   const SizedBox(height: 14),
                   TextField(
@@ -1276,11 +1267,6 @@ class _PlayerSheetState extends State<PlayerSheet> {
               Text('from ${t.source}',
                   style: Theme.of(context).textTheme.bodySmall),
               const SizedBox(height: 8),
-              // Live waveform: sits below the name, above the playback line.
-              // Space is always reserved when the user has the waveform on so
-              // the page never jumps; bars only animate while playing.
-              if (AppStore.I.showWaveform)
-                WaveformBar(playing: player.playing, toggleable: true),
               const SizedBox(height: 6),
               // Duration MUST come from the engine stream: right after the
               // first play the total is briefly unknown, and reading
@@ -1738,118 +1724,6 @@ class _AudioMarqueeState extends State<_AudioMarquee>
         );
       },
     );
-  }
-}
-
-/// Live waveform bar: smooth animated bars that respond to audio.
-///
-/// The space is always reserved when [showWaveform] is on so the page never
-/// jumps; the bars only animate while audio is playing.
-class WaveformBar extends StatefulWidget {
-  /// Whether audio is currently playing — drives if the bars animate.
-  final bool playing;
-  /// When true (miniplayer), use a shorter height so it never collides with
-  /// the free-tier ad banner below the miniplayer.
-  final bool compact;
-  /// Whether a long-press should offer to turn the waveform off (main player).
-  final bool toggleable;
-  const WaveformBar({
-    required this.playing,
-    this.compact = false,
-    this.toggleable = false,
-  });
-
-  @override
-  State<WaveformBar> createState() => WaveformBarState();
-}
-
-class WaveformBarState extends State<WaveformBar>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c;
-
-  @override
-  void initState() {
-    super.initState();
-    _c = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 900),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final barW = 4.5;          // ~75% wider than before (was 4.0)
-    final gap = 3.0;
-    final count = 16;
-    final baseH = widget.compact ? 18.0 : 33.0; // compact ~short, main +18%
-    return SizedBox(
-      height: widget.compact ? 24 : baseH,
-      child: GestureDetector(
-        onLongPress: widget.toggleable && widget.playing
-            ? () => _offerToggleOff(context)
-            : null,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: List.generate(count, (i) {
-            // Each bar has its own phase offset within the controller cycle.
-            final phase = (i / count);
-            final v = ((_c.value + phase * 1.6) % 1.0);
-            // Smooth sine-like burst: rises fast, falls slow, constantly shifts.
-            final height = 0.30 + 0.70 * (1 - (v - 0.5).abs() * 2).clamp(0.0, 1.0);
-            final showHeight = widget.playing ? height : 0.30;
-            return AnimatedContainer(
-              duration: Duration.zero,
-              width: barW,
-              height: baseH * showHeight,
-              margin: EdgeInsets.symmetric(horizontal: gap / 2),
-              decoration: BoxDecoration(
-                // Top white → bottom blue gradient.
-                gradient: const LinearGradient(
-                  colors: [Color(0xFFFFFFFF), Color(0xFF2C8BFF)],
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                ),
-                borderRadius: BorderRadius.circular(barW / 2),
-              ),
-            );
-          }),
-        ),
-      ),
-    );
-  }
-
-  /// Long-press offer: turn the waveform off.
-  void _offerToggleOff(BuildContext context) {
-    showDialog<bool>(
-      context: context,
-      builder: (dialogCtx) => AlertDialog(
-        title: const Text('Live waveform'),
-        content: const Text(
-          'Turn off the live waveform? It will stay hidden until you switch '
-              'it back on in Settings.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogCtx, false),
-            child: const Text('Keep on'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogCtx, true),
-            child: const Text('Turn off'),
-          ),
-        ],
-      ),
-    ).then((off) {
-      if (off == true && context.mounted) {
-        AppStore.I.setShowWaveform(false);
-      }
-    });
   }
 }
 

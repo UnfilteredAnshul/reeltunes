@@ -204,15 +204,6 @@ class SettingsScreen extends StatelessWidget {
                 onChanged: (v) => store.setSurviveRecentsSwipe(v),
               ),
               SwitchListTile(
-                title: const Text('Show waveform'),
-                subtitle: const Text(
-                    'Animated waveform below the audio name on the player '
-                        'page and above the mini bar while audio plays. Off '
-                        'hides it everywhere.'),
-                value: store.showWaveform,
-                onChanged: (v) => store.setShowWaveform(v),
-              ),
-              SwitchListTile(
                 title: const Text('Sleep timer'),
                 subtitle: Text(
                     'Stops playback after the set time. Free: fixed 30 minutes '

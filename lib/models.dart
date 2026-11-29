@@ -195,10 +195,6 @@ class AppStore extends ChangeNotifier {
   /// recents. Default OFF (strict): swiping kills playback and the notification.
   /// Absolute — whatever the checkbox says is what happens.
   bool surviveRecentsSwipe = false;
-  /// Show the live audio waveform on the player page and above the mini bar.
-  /// Default on; the user can turn it off in Settings or by long-pressing the
-  /// waveform itself.
-  bool showWaveform = true;
   /// Sleep timer is armed. Free users get a fixed 30 minutes; Pro users can
   /// pick from presets or set a custom time.
   bool sleepTimerOn = false;
@@ -305,7 +301,6 @@ class AppStore extends ChangeNotifier {
     lowerVolumeForOtherAudio =
         _prefs.getBool('lowerVolumeForOtherAudio') ?? false;
     surviveRecentsSwipe = _prefs.getBool('surviveRecentsSwipe') ?? false;
-    showWaveform = _prefs.getBool('showWaveform') ?? true;
     sleepTimerOn = _prefs.getBool('sleepTimerOn') ?? false;
     sleepTimerMinutes = _prefs.getInt('sleepTimerMinutes') ?? 30;
     if (sleepTimerMinutes < 1) sleepTimerMinutes = 30;
@@ -712,7 +707,6 @@ class AppStore extends ChangeNotifier {
   void setLowerVolumeForOtherAudio(bool v) =>
       _mutateSetting(() => lowerVolumeForOtherAudio = v);
   void setSurviveRecentsSwipe(bool v) => _mutateSetting(() => surviveRecentsSwipe = v);
-  void setShowWaveform(bool v) => _mutateSetting(() => showWaveform = v);
   void setSleepTimerOn(bool v) => _mutateSetting(() => sleepTimerOn = v);
   void setSleepTimerMinutes(int v) => _mutateSetting(() => sleepTimerMinutes = v.clamp(1, 999));
   /// Picks a sort for the current view. All audios keeps its own date/name
