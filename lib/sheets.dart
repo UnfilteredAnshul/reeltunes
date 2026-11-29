@@ -1280,7 +1280,7 @@ class _PlayerSheetState extends State<PlayerSheet> {
               // Space is always reserved when the user has the waveform on so
               // the page never jumps; bars only animate while playing.
               if (AppStore.I.showWaveform)
-                _WaveformBar(playing: player.playing),
+                WaveformBar(playing: player.playing, toggleable: true),
               const SizedBox(height: 6),
               // Duration MUST come from the engine stream: right after the
               // first play the total is briefly unknown, and reading
@@ -1745,15 +1745,25 @@ class _AudioMarqueeState extends State<_AudioMarquee>
 ///
 /// The space is always reserved when [showWaveform] is on so the page never
 /// jumps; the bars only animate while audio is playing.
-class _WaveformBar extends StatefulWidget {
+class WaveformBar extends StatefulWidget {
+  /// Whether audio is currently playing — drives if the bars animate.
   final bool playing;
-  const _WaveformBar({required this.playing});
+  /// When true (miniplayer), use a shorter height so it never collides with
+  /// the free-tier ad banner below the miniplayer.
+  final bool compact;
+  /// Whether a long-press should offer to turn the waveform off (main player).
+  final bool toggleable;
+  const WaveformBar({
+    required this.playing,
+    this.compact = false,
+    this.toggleable = false,
+  });
 
   @override
-  State<_WaveformBar> createState() => _WaveformBarState();
+  State<WaveformBar> createState() => WaveformBarState();
 }
 
-class _WaveformBarState extends State<_WaveformBar>
+class WaveformBarState extends State<WaveformBar>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c;
 
@@ -1774,36 +1784,72 @@ class _WaveformBarState extends State<_WaveformBar>
 
   @override
   Widget build(BuildContext context) {
-    final barW = 4.0;
+    final barW = 4.5;          // ~75% wider than before (was 4.0)
     final gap = 3.0;
     final count = 16;
+    final baseH = widget.compact ? 18.0 : 33.0; // compact ~short, main +18%
     return SizedBox(
-      height: 28,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: List.generate(count, (i) {
-          final phase = (i / count) % 1.0;
-          final v = ((_c.value + phase) % 1.0);
-          final height = 0.35 + 0.65 * (1 - (v - 0.5).abs() * 2).clamp(0.0, 1.0);
-          // Only animate when playing; when paused, bars sit at minimum height.
-          final showHeight = widget.playing ? height : 0.35;
-          return AnimatedContainer(
-            duration: Duration.zero,
-            width: barW,
-            height: 28 * showHeight,
-            margin: EdgeInsets.symmetric(horizontal: gap / 2),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFF2C8BFF), Color(0xFF0B5FA8)],
-                begin: Alignment.bottomCenter,
-                end: Alignment.topCenter,
+      height: widget.compact ? 24 : baseH,
+      child: GestureDetector(
+        onLongPress: widget.toggleable && widget.playing
+            ? () => _offerToggleOff(context)
+            : null,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: List.generate(count, (i) {
+            // Each bar has its own phase offset within the controller cycle.
+            final phase = (i / count);
+            final v = ((_c.value + phase * 1.6) % 1.0);
+            // Smooth sine-like burst: rises fast, falls slow, constantly shifts.
+            final height = 0.30 + 0.70 * (1 - (v - 0.5).abs() * 2).clamp(0.0, 1.0);
+            final showHeight = widget.playing ? height : 0.30;
+            return AnimatedContainer(
+              duration: Duration.zero,
+              width: barW,
+              height: baseH * showHeight,
+              margin: EdgeInsets.symmetric(horizontal: gap / 2),
+              decoration: BoxDecoration(
+                // Top white → bottom blue gradient.
+                gradient: const LinearGradient(
+                  colors: [Color(0xFFFFFFFF), Color(0xFF2C8BFF)],
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                ),
+                borderRadius: BorderRadius.circular(barW / 2),
               ),
-              borderRadius: BorderRadius.circular(barW / 2),
-            ),
-          );
-        }),
+            );
+          }),
+        ),
       ),
     );
+  }
+
+  /// Long-press offer: turn the waveform off.
+  void _offerToggleOff(BuildContext context) {
+    showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Live waveform'),
+        content: const Text(
+          'Turn off the live waveform? It will stay hidden until you switch '
+              'it back on in Settings.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('Keep on'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: const Text('Turn off'),
+          ),
+        ],
+      ),
+    ).then((off) {
+      if (off == true && context.mounted) {
+        AppStore.I.setShowWaveform(false);
+      }
+    });
   }
 }
 
