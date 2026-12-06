@@ -69,82 +69,85 @@ class _RedeemSheetState extends State<_RedeemSheet> {
   Widget build(BuildContext context) {
     final e = Entitlements.I;
     final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        0,
-        20,
-        20 + MediaQuery.of(context).viewInsets.bottom,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.confirmation_number_outlined, color: scheme.primary),
-              const SizedBox(width: 10),
-              Text(
-                'Redeem a code',
-                style: Theme.of(context).textTheme.titleLarge,
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          0,
+          20,
+          20 + MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.confirmation_number_outlined, color: scheme.primary),
+                const SizedBox(width: 10),
+                Text(
+                  'Redeem a code',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              e.isPro
+                  ? '${e.statusLabel} · a code adds more time'
+                  : e.statusLabel,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 18),
+            TextField(
+              controller: _controller,
+              focusNode: _focus,
+              autofocus: true,
+              enabled: !_busy,
+              textCapitalization: TextCapitalization.characters,
+              textInputAction: TextInputAction.done,
+              maxLength: 24,
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9\-_ ]')),
+                LengthLimitingTextInputFormatter(24),
+              ],
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 1.5,
               ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            e.isPro
-                ? '${e.statusLabel} · a code adds more time'
-                : e.statusLabel,
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 18),
-          TextField(
-            controller: _controller,
-            focusNode: _focus,
-            autofocus: true,
-            enabled: !_busy,
-            textCapitalization: TextCapitalization.characters,
-            textInputAction: TextInputAction.done,
-            maxLength: 24,
-            inputFormatters: [
-              FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9\-_ ]')),
-              LengthLimitingTextInputFormatter(24),
-            ],
-            style: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 1.5,
+              decoration: InputDecoration(
+                labelText: 'Code',
+                hintText: 'RTXXXXXXXX',
+                counterText: '',
+                errorText: _error,
+                border: const OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => _submit(),
             ),
-            decoration: InputDecoration(
-              labelText: 'Code',
-              hintText: 'RTXXXXXXXX',
-              counterText: '',
-              errorText: _error,
-              border: const OutlineInputBorder(),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: _busy ? null : _submit,
+                child: _busy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Redeem'),
+              ),
             ),
-            onSubmitted: (_) => _submit(),
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              onPressed: _busy ? null : _submit,
-              child: _busy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('Redeem'),
+            const SizedBox(height: 12),
+            Text(
+              'Codes add Pro time. They never change the price Google Play shows '
+              'at checkout.',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Codes add Pro time. They never change the price Google Play shows '
-            'at checkout.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

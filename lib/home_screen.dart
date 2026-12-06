@@ -9,6 +9,7 @@ import 'entitlements.dart';
 import 'first_time_card.dart';
 import 'library.dart';
 import 'models.dart';
+import 'now_playing_disc.dart';
 import 'player.dart';
 import 'sheets.dart';
 import 'shop_sheet.dart';
@@ -55,14 +56,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// Shuffle across the whole library (Free tier included — it uses the same
   /// visible list the Library tab shows).
-  Future<void> _shuffleAll() async {    final list = AppStore.I.visibleTracksSorted.toList();
+  Future<void> _shuffleAll() async {
+    final list = AppStore.I.visibleTracksSorted.toList();
     if (list.isEmpty) {
       showTopToast(context, 'No audios yet. Add a reel or import a file.');
       return;
     }
     list.shuffle();
-    await RtPlayer.I.play(list.first,
-        context: list, playingFrom: 'Shuffle', freshCycle: true);
+    await RtPlayer.I.play(
+      list.first,
+      context: list,
+      playingFrom: 'Shuffle',
+      freshCycle: true,
+    );
     if (!mounted) return;
     openPlayerPage(
       context,
@@ -83,8 +89,12 @@ class _HomeScreenState extends State<HomeScreen> {
       body: SafeArea(
         bottom: false,
         child: ListenableBuilder(
-          listenable: Listenable.merge(
-              [store, Entitlements.I, CoinWallet.I, RtPlayer.I]),
+          listenable: Listenable.merge([
+            store,
+            Entitlements.I,
+            CoinWallet.I,
+            RtPlayer.I,
+          ]),
           builder: (context, _) {
             // Real listening history (newest first), not library order: the
             // old `tracks.reversed` showed the newest *imports* and stayed
@@ -95,13 +105,22 @@ class _HomeScreenState extends State<HomeScreen> {
             final playlists = store.visibleFolders;
             final cardW = context.pw(31);
             final rowH = cardW + context.rem(3.0);
+            // The vinyl disc paints a soft glow outside its own box. A plain
+            // ListView clips at its top edge, so the glow looked cut off in a
+            // straight line under the "Recently Played" heading. Reserve the
+            // same height as the bloom and push the row down into it.
+            final glowPad = cardW * 0.24;
 
             return CustomScrollView(
               slivers: [
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(context.pw(5),
-                        context.ph(0.6), context.pw(5), context.ph(0.4)),
+                    padding: EdgeInsets.fromLTRB(
+                      context.pw(5),
+                      context.ph(0.6),
+                      context.pw(5),
+                      context.ph(0.4),
+                    ),
                     child: _Header(scheme: scheme),
                   ),
                 ),
@@ -110,7 +129,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(
-                        context.pw(5), context.ph(1.4), context.pw(5), 0),
+                      context.pw(5),
+                      context.ph(1.4),
+                      context.pw(5),
+                      0,
+                    ),
                     child: _Actions(
                       busy: _adBusy,
                       onImport: () => openImportSheet(context),
@@ -134,17 +157,21 @@ class _HomeScreenState extends State<HomeScreen> {
                 else
                   SliverToBoxAdapter(
                     child: SizedBox(
-                      height: rowH,
+                      height: rowH + glowPad,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
-                        padding: EdgeInsets.symmetric(horizontal: context.pw(5)),
+                        clipBehavior: Clip.none,
+                        padding: EdgeInsets.fromLTRB(
+                          context.pw(5),
+                          glowPad,
+                          context.pw(5),
+                          0,
+                        ),
                         itemCount: recent.length,
                         separatorBuilder: (_, __) =>
                             SizedBox(width: context.pw(3.4)),
-                        itemBuilder: (_, i) => _TrackCard(
-                          track: recent[i],
-                          width: cardW,
-                        ),
+                        itemBuilder: (_, i) =>
+                            _TrackCard(track: recent[i], width: cardW),
                       ),
                     ),
                   ),
@@ -192,8 +219,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(
-                        context.pw(5), context.ph(2.5), context.pw(5),
-                        context.ph(4)),
+                      context.pw(5),
+                      context.ph(2.5),
+                      context.pw(5),
+                      context.ph(4),
+                    ),
                     child: Text(
                       'Everything stays on this phone.',
                       textAlign: TextAlign.center,
@@ -229,8 +259,8 @@ class _Header extends StatelessWidget {
           'assets/logo_mark.png',
           height: size * 0.86,
           filterQuality: FilterQuality.medium,
-          errorBuilder: (_, __, ___) => Icon(Icons.graphic_eq,
-              size: size * 0.95, color: kNeonBlue),
+          errorBuilder: (_, __, ___) =>
+              Icon(Icons.graphic_eq, size: size * 0.95, color: kNeonBlue),
         ),
         SizedBox(width: context.rem(0.55)),
         Text(
@@ -361,9 +391,13 @@ class _ActionTile extends StatelessWidget {
         child: Container(
           padding: large
               ? EdgeInsets.symmetric(
-                  horizontal: context.em(0.5), vertical: context.ph(1.6))
+                  horizontal: context.em(0.5),
+                  vertical: context.ph(1.6),
+                )
               : EdgeInsets.symmetric(
-                  horizontal: context.em(0.4), vertical: context.ph(1.2)),
+                  horizontal: context.em(0.4),
+                  vertical: context.ph(1.2),
+                ),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: kNeonBlue.withValues(alpha: 0.3)),
@@ -372,17 +406,20 @@ class _ActionTile extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon,
-                  color: kNeonBlue,
-                  size: large ? context.rem(1.75) : context.rem(1.35)),
+              Icon(
+                icon,
+                color: kNeonBlue,
+                size: large ? context.rem(1.75) : context.rem(1.35),
+              ),
               SizedBox(height: context.ph(large ? 0.8 : 0.6)),
               Text(
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                    fontSize: context.rem(large ? 0.95 : 0.72),
-                    fontWeight: FontWeight.w600),
+                  fontSize: context.rem(large ? 0.95 : 0.72),
+                  fontWeight: FontWeight.w600,
+                ),
               ),
               if (sub != null) ...[
                 SizedBox(height: context.ph(0.2)),
@@ -392,8 +429,9 @@ class _ActionTile extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                      fontSize: context.rem(0.66),
-                      color: scheme.onSurfaceVariant),
+                    fontSize: context.rem(0.66),
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ],
@@ -414,7 +452,11 @@ class _SectionHeader extends StatelessWidget {
     return SliverToBoxAdapter(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
-            context.pw(5), context.ph(2.2), context.pw(2), 0),
+          context.pw(5),
+          context.ph(2.2),
+          context.pw(2),
+          0,
+        ),
         child: Row(
           children: [
             Expanded(
@@ -423,14 +465,18 @@ class _SectionHeader extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                    fontSize: context.rem(1.0), fontWeight: FontWeight.w700),
+                  fontSize: context.rem(1.0),
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
             if (onSeeAll != null)
               TextButton(
                 onPressed: onSeeAll,
-                child: Text('See all',
-                    style: TextStyle(fontSize: context.rem(0.78))),
+                child: Text(
+                  'See all',
+                  style: TextStyle(fontSize: context.rem(0.78)),
+                ),
               ),
           ],
         ),
@@ -453,7 +499,11 @@ class _TrackCard extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
         onTap: () {
-          RtPlayer.I.play(track, context: AppStore.I.tracks, playingFrom: 'Home');
+          RtPlayer.I.play(
+            track,
+            context: AppStore.I.tracks,
+            playingFrom: 'Home',
+          );
           openPlayerPage(
             context,
             track: track,
@@ -469,7 +519,7 @@ class _TrackCard extends StatelessWidget {
           children: [
             Hero(
               tag: 'home-${track.id}',
-              child: CoverArt(seed: track.id, size: width, glow: isCurrent),
+              child: NowPlayingDisc(track: track, size: width),
             ),
             SizedBox(height: context.rem(0.55)),
             Text(
@@ -511,9 +561,8 @@ class _PlaylistCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final count = AppStore.I.tracks
-        .where((t) => t.folderIds.contains(folder.id))
-        .length;
+    final count =
+        AppStore.I.tracks.where((t) => t.folderIds.contains(folder.id)).length;
     return SizedBox(
       width: width,
       child: InkWell(
@@ -532,7 +581,9 @@ class _PlaylistCard extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                  fontSize: context.rem(0.8), fontWeight: FontWeight.w600),
+                fontSize: context.rem(0.8),
+                fontWeight: FontWeight.w600,
+              ),
             ),
             Text(
               '$count ${count == 1 ? 'audio' : 'audios'}',
@@ -591,21 +642,31 @@ class _ShuffleAllCard extends StatelessWidget {
                   ),
                 ],
               ),
-              child: Icon(Icons.shuffle_rounded,
-                  color: Colors.white, size: width * 0.36),
+              child: Icon(
+                Icons.shuffle_rounded,
+                color: Colors.white,
+                size: width * 0.36,
+              ),
             ),
             SizedBox(height: context.rem(0.55)),
-            Text('Shuffle all',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    fontSize: context.rem(0.8), fontWeight: FontWeight.w700)),
-            Text('$count audios',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    fontSize: context.rem(0.68),
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.8))),
+            Text(
+              'Shuffle all',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: context.rem(0.8),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            Text(
+              '$count audios',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: context.rem(0.68),
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
+              ),
+            ),
           ],
         ),
       ),
@@ -625,7 +686,9 @@ class _EmptyRow extends StatelessWidget {
       child: Container(
         margin: EdgeInsets.fromLTRB(context.pw(5), 0, context.pw(5), 0),
         padding: EdgeInsets.symmetric(
-            horizontal: context.pw(4), vertical: context.ph(2)),
+          horizontal: context.pw(4),
+          vertical: context.ph(2),
+        ),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
           color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),

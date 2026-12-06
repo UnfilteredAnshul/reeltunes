@@ -11,8 +11,9 @@
 
 import 'package:flutter/services.dart';
 
-const MethodChannel _channel =
-    MethodChannel('com.buildwithanshul.reeltunes/folder');
+const MethodChannel _channel = MethodChannel(
+  'com.buildwithanshul.reeltunes/folder',
+);
 
 /// File name of the portable metadata file kept inside the audios folder.
 const String libraryMirrorName = '.reeltunes-library.json';
@@ -63,7 +64,8 @@ class LinkedTree {
 
 class FolderAccess {
   /// Current link state (the grant lives in Android's prefs, not ours).
-  static Future<LinkedFolder> state() async {    try {
+  static Future<LinkedFolder> state() async {
+    try {
       final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>('state');
       if (raw == null || raw['linked'] != true) {
         return const LinkedFolder(linked: false);
@@ -100,8 +102,9 @@ class FolderAccess {
   static Future<LinkedFolder?> link({bool preferDefault = false}) async {
     try {
       if (preferDefault) await ensureDefault();
-      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
-          'link', {'preferDefault': preferDefault});
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>('link', {
+        'preferDefault': preferDefault,
+      });
       if (raw == null) return null;
       return await state();
     } on PlatformException {
@@ -115,11 +118,13 @@ class FolderAccess {
   static Future<LinkedTree?> linkTree({String? initialUri}) async {
     try {
       final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
-          'linkTree', {'initialUri': initialUri});
+        'linkTree',
+        {'initialUri': initialUri},
+      );
       if (raw == null || raw['uri'] == null) return null;
       return LinkedTree(
         uri: raw['uri'].toString(),
-        name: raw['name']?.toString() ?? 'Imported files',
+        name: raw['name']?.toString() ?? 'Folder',
       );
     } on PlatformException {
       return null;
@@ -129,8 +134,9 @@ class FolderAccess {
   /// Every media file under a tree the user granted earlier.
   static Future<List<FolderFile>> scanTree(String treeUri) async {
     try {
-      final rows = await _channel
-              .invokeMethod<List<dynamic>>('scanTree', {'uri': treeUri}) ??
+      final rows = await _channel.invokeMethod<List<dynamic>>('scanTree', {
+            'uri': treeUri,
+          }) ??
           const <dynamic>[];
       return [
         for (final row in rows)
@@ -152,8 +158,7 @@ class FolderAccess {
   /// True while the tree grant is still alive.
   static Future<bool> probeTree(String treeUri) async {
     try {
-      return await _channel
-              .invokeMethod<bool>('probeTree', {'uri': treeUri}) ??
+      return await _channel.invokeMethod<bool>('probeTree', {'uri': treeUri}) ??
           false;
     } on PlatformException {
       return false;
@@ -177,9 +182,7 @@ class FolderAccess {
   /// actually landed before telling the user it failed.
   static Future<bool> exists(String uri) async {
     try {
-      return await _channel
-              .invokeMethod<bool>('exists', {'uri': uri}) ??
-          false;
+      return await _channel.invokeMethod<bool>('exists', {'uri': uri}) ?? false;
     } on MissingPluginException {
       return false;
     } on PlatformException {
@@ -219,6 +222,30 @@ class FolderAccess {
     }
   }
 
+  /// Re-takes and verifies the read grant for freshly picked documents.
+  ///
+  /// Returns the URIs that still cannot be opened. A provider can answer the
+  /// picker before its grant has settled (or hand back a URI that only its own
+  /// activity could read); re-taking the grant and actually opening one byte
+  /// here catches that before the track is handed to the player.
+  static Future<List<String>> keepAccess(List<String> uris) async {
+    if (uris.isEmpty) return const [];
+    try {
+      final bad = await _channel.invokeMethod<List<dynamic>>('keepAccess', {
+            'uris': uris,
+          }) ??
+          const <dynamic>[];
+      return [
+        for (final u in bad)
+          if (u != null) u.toString(),
+      ];
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
+    }
+  }
+
   /// Copies [sourcePath] into the linked folder. Returns where it landed (the
   /// bridge appends " 2", " 3" instead of overwriting an existing file), or
   /// null when the folder is not linked / not writable.
@@ -228,14 +255,11 @@ class FolderAccess {
     String? subdir,
   }) async {
     try {
-      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
-        'save',
-        {
-          'sourcePath': sourcePath,
-          'fileName': fileName,
-          'subdir': subdir,
-        },
-      );
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>('save', {
+        'sourcePath': sourcePath,
+        'fileName': fileName,
+        'subdir': subdir,
+      });
       final uri = raw?['uri']?.toString();
       if (uri == null || uri.isEmpty) return null;
       return FolderSaveResult(
@@ -257,8 +281,10 @@ class FolderAccess {
 
   static Future<bool> writeText(String name, String text) async {
     try {
-      return await _channel
-              .invokeMethod<bool>('writeText', {'name': name, 'text': text}) ??
+      return await _channel.invokeMethod<bool>('writeText', {
+            'name': name,
+            'text': text,
+          }) ??
           false;
     } on PlatformException {
       return false;

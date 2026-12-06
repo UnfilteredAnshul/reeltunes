@@ -1,7 +1,7 @@
 name: reel_tune
 description: ReelTune - your music player for short-form video audio.
 publish_to: 'none'
-version: 1.0.1+18
+version: 1.0.2+19
 
 environment:
   sdk: ^3.9.0
@@ -43,4 +43,3 @@ flutter:
   assets:
     - assets/logo_mark.png
     - assets/background.webp
-    - assets/covers/

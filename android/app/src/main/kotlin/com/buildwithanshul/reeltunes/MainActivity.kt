@@ -22,7 +22,6 @@ import io.flutter.plugin.common.MethodChannel
 //  2. exposing the media session (PlaybackService) to Dart and clearing its
 //     notification when ReelTunes is swiped out of recents.
 class MainActivity : FlutterActivity() {
-    private var leavingWithBack = false
     private var pendingMedia: MethodChannel.Result? = null
     private var engine: EngineBridge? = null
     private var folder: FolderBridge? = null
@@ -80,6 +79,17 @@ class MainActivity : FlutterActivity() {
                     "pickMediaFile" -> launchPicker(result, folder = false, multiple = false)
                     "pickMediaFiles" -> launchPicker(result, folder = false, multiple = true)
                     "pickMediaFolder" -> launchPicker(result, folder = true)
+                    else -> result.notImplemented()
+                }
+            }
+        // Window/audio-context helpers for the Flutter side: the root back
+        // gesture moves the task to the background (never finishes it), and the
+        // player asks whether an interruption is a call or another media app.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PLATFORM_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "moveTaskToBack" -> result.success(moveTaskToBack(true))
+                    "inCall" -> result.success(isInCall())
                     else -> result.notImplemented()
                 }
             }
@@ -296,34 +306,44 @@ class MainActivity : FlutterActivity() {
     }
 
     /** SAF tree URI of the folder a picked document lives in, or "". */
-    private fun parentTree(uri: Uri): String = try {
-        val id = DocumentsContract.getDocumentId(uri)
-        val parent = id.substringBeforeLast('/', "")
-        val treeId = if (parent.isEmpty()) {
-            // File at the root of a volume: the folder is the volume root.
-            id.substringBefore(':', "") + ":"
-        } else {
-            parent
-        }
-        if (treeId == ":" || !treeId.contains(':')) {
+    private fun parentTree(uri: Uri): String {
+        return try {
+            val authority = uri.authority
+            // Only the external-storage provider exposes resolvable tree URIs
+            // for a parent folder. MediaStore / Downloads document ids
+            // (`msf:123`) carry no folder path, and a synthesized `tree/msf:`
+            // URI would be recorded as a phantom folder that can never be
+            // reconnected.
+            if (authority != "com.android.externalstorage.documents") {
+                ""
+            } else {
+                val id = DocumentsContract.getDocumentId(uri)
+                val parent = id.substringBeforeLast('/', "")
+                val treeId = if (parent.isEmpty()) {
+                    // File at the root of a volume: the folder is the volume root.
+                    id.substringBefore(':', "") + ":"
+                } else {
+                    parent
+                }
+                if (treeId == ":" || !treeId.contains(':')) {
+                    ""
+                } else {
+                    DocumentsContract.buildTreeDocumentUri(authority, treeId)
+                        ?.toString() ?: ""
+                }
+            }
+        } catch (_: Exception) {
             ""
-        } else {
-            DocumentsContract.buildTreeDocumentUri(
-                uri.authority ?: return "",
-                treeId
-            )?.toString() ?: ""
         }
-    } catch (_: Exception) {
-        ""
     }
 
     private fun parentTreeName(uri: Uri): String = try {
         val id = DocumentsContract.getDocumentId(uri)
         val parent = id.substringBeforeLast('/', "")
         val tail = parent.substringAfter(':', parent).substringAfterLast('/')
-        tail.ifBlank { "Imported files" }
+        tail.ifBlank { "Folder" }
     } catch (_: Exception) {
-        "Imported files"
+        "Folder"
     }
 
     private fun lastModifiedMs(uri: Uri): Long {
@@ -386,7 +406,7 @@ class MainActivity : FlutterActivity() {
             treeUri,
             DocumentsContract.getTreeDocumentId(treeUri),
             treeUri.toString(),
-            displayName(treeUri) ?: "Imported files",
+            displayName(treeUri) ?: "Folder",
             out,
             0
         )
@@ -449,17 +469,13 @@ class MainActivity : FlutterActivity() {
         return name.substringAfterLast('.', "").lowercase() in MEDIA_EXTENSIONS
     }
 
-    override fun onBackPressed() {
-        leavingWithBack = true
-        super.onBackPressed()
-    }
-
     override fun onDestroy() {
-        // Config changes and back-press are guarded; everything else (task
-        // removal, swiping from recents) reaches here. The checkbox is
-        // absolute: off (default) stops playback and kills the notification,
-        // on lets it survive the swipe.
-        if (!isChangingConfigurations && !leavingWithBack) {
+        // Config changes are guarded; everything else (task removal, swiping
+        // from recents, force stop) reaches here. The checkbox is absolute:
+        // off (default) stops playback and kills the notification, on lets it
+        // survive the swipe. Back never finishes the activity any more — it
+        // moves the task to the background from the root route.
+        if (!isChangingConfigurations) {
             val prefs: SharedPreferences = getSharedPreferences("${packageName}_preferences", Context.MODE_PRIVATE)
             val survive = prefs.getBoolean("surviveRecentsSwipe", false)
             if (!survive) {
@@ -467,6 +483,17 @@ class MainActivity : FlutterActivity() {
             }
         }
         super.onDestroy()
+    }
+
+    /** True while the device is in a call, ringing or in communication mode. */
+    private fun isInCall(): Boolean = try {
+        val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val mode = am.mode
+        mode == android.media.AudioManager.MODE_IN_CALL ||
+            mode == android.media.AudioManager.MODE_IN_COMMUNICATION ||
+            mode == android.media.AudioManager.MODE_RINGTONE
+    } catch (_: Exception) {
+        false
     }
 }
 
@@ -476,6 +503,7 @@ private val MEDIA_EXTENSIONS = setOf(
 )
 private val LAST_MODIFIED_COLUMNS = listOf("last_modified", "date_modified")
 private const val MEDIA_CHANNEL = "com.buildwithanshul.reeltunes/media"
+private const val PLATFORM_CHANNEL = "com.buildwithanshul.reeltunes/platform"
 private const val REMINDER_CHANNEL = "com.buildwithanshul.reeltunes/reminders"
 private const val REQUEST_FILES = 4312
 private const val REQUEST_FOLDER = 4313

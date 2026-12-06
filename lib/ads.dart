@@ -95,13 +95,15 @@ class Ads extends ChangeNotifier {
     notifyListeners();
     // Consent comes first; the full-screen formats are preloaded after it so
     // the first app-open / rewarded request is never a consent-form surprise.
-    unawaited(ensureConsent().then((_) {
-      if (!Entitlements.I.showAds) return;
-      unawaited(preloadRewarded());
-      unawaited(preloadAppOpen());
-      unawaited(preloadDownloadAd());
-      unawaited(preloadPlaylistAds());
-    }));
+    unawaited(
+      ensureConsent().then((_) {
+        if (!Entitlements.I.showAds) return;
+        unawaited(preloadRewarded());
+        unawaited(preloadAppOpen());
+        unawaited(preloadDownloadAd());
+        unawaited(preloadPlaylistAds());
+      }),
+    );
     // If ads are ever disabled (Pro, trial, coin-shop no-ads window), drop any
     // preloaded ads so they don't sit idle in memory.
     Entitlements.I.addListener(_onAdsGateChanged);
@@ -109,9 +111,17 @@ class Ads extends ChangeNotifier {
 
   void _onAdsGateChanged() {
     if (!Entitlements.I.showAds) {
+      // Drop every full-screen format too: a preloaded ad would otherwise be
+      // shown after the user has already bought Pro or started the trial.
       _downloadAd?.dispose();
       _downloadAd = null;
       _downloadLoading = false;
+      _rewarded?.dispose();
+      _rewarded = null;
+      _rewardedLoading = false;
+      _appOpen?.dispose();
+      _appOpen = null;
+      _appOpenLoading = false;
       for (final a in _playlistAds) {
         a.dispose();
       }
@@ -159,34 +169,59 @@ class Ads extends ChangeNotifier {
   /// audio-list placements used to hit.
   Future<void> preloadPlaylistAds() async {
     if (!Entitlements.I.showAds) return;
-    while (_playlistAds.length < _playlistTarget && !_playlistLoading) {
-      _playlistLoading = true;
-      try {
-        final ad = RevenueCatAdMob.createBannerAd(
-          adUnitId: AdConfig.playlistUnitId,
-          size: AdSize.banner,
-          request: const AdRequest(),
-          placement: 'playlist_banner',
-          listener: BannerAdListener(
-            onAdFailedToLoad: (a, error) {
-              a.dispose();
-              debugPrint(
-                  'playlist banner preload failed: ${error.message}');
-            },
-          ),
-        );
-        await ad.load();
-        if (!_playlistAds.contains(ad)) _playlistAds.add(ad);
+    // One load per call. The old while-loop treated a no-fill as success
+    // because `BannerAd.load()` resolves when the native request is accepted,
+    // not when the creative fills — it then put a disposed/unloaded ad in the
+    // pool and immediately requested another one in a tight loop.
+    if (_playlistLoading) return;
+    if (_playlistAds.length >= _playlistTarget) return;
+    _playlistLoading = true;
+    try {
+      final filled = Completer<bool>();
+      final ad = RevenueCatAdMob.createBannerAd(
+        adUnitId: AdConfig.playlistUnitId,
+        size: AdSize.banner,
+        request: const AdRequest(),
+        placement: 'playlist_banner',
+        listener: BannerAdListener(
+          onAdLoaded: (_) {
+            if (!filled.isCompleted) filled.complete(true);
+          },
+          onAdFailedToLoad: (a, error) {
+            debugPrint('playlist banner preload failed: ${error.message}');
+            if (!filled.isCompleted) filled.complete(false);
+          },
+        ),
+      );
+      await ad.load();
+      // The platform reports the fill through the listener, so wait for it
+      // instead of trusting the load future alone.
+      final ok = await filled.future.timeout(
+        const Duration(seconds: 12),
+        onTimeout: () {
+          debugPrint('playlist banner preload timed out');
+          return false;
+        },
+      );
+      if (!ok || !Entitlements.I.showAds) {
+        // Pro / trial / ad-free window was switched on while this loaded.
+        ad.dispose();
         _playlistLoading = false;
-        // Keep the pool topped up.
-        if (_playlistAds.length < _playlistTarget) {
-          unawaited(preloadPlaylistAds());
+        if (Entitlements.I.showAds) {
+          unawaited(_retryPlaylistAfter(const Duration(seconds: 30)));
         }
-      } catch (e) {
-        _playlistLoading = false;
-        debugPrint('playlist banner setup failed: $e');
-        unawaited(_retryPlaylistAfter(const Duration(seconds: 30)));
+        return;
       }
+      _playlistAds.add(ad);
+      _playlistLoading = false;
+      // Keep the pool topped up.
+      if (_playlistAds.length < _playlistTarget) {
+        unawaited(preloadPlaylistAds());
+      }
+    } catch (e) {
+      _playlistLoading = false;
+      debugPrint('playlist banner setup failed: $e');
+      unawaited(_retryPlaylistAfter(const Duration(seconds: 30)));
     }
   }
 
@@ -217,13 +252,13 @@ class Ads extends ChangeNotifier {
       ConsentRequestParameters(),
       () async {
         try {
-          await ConsentForm.loadAndShowConsentFormIfRequired(
-            (FormError? error) {
-              if (error != null) {
-                debugPrint('UMP form dismissed with error: ${error.message}');
-              }
-            },
-          );
+          await ConsentForm.loadAndShowConsentFormIfRequired((
+            FormError? error,
+          ) {
+            if (error != null) {
+              debugPrint('UMP form dismissed with error: ${error.message}');
+            }
+          });
         } catch (e) {
           debugPrint('UMP form failed: $e');
         } finally {
@@ -235,8 +270,10 @@ class Ads extends ChangeNotifier {
         if (!done.isCompleted) done.complete();
       },
     );
-    await done.future.timeout(const Duration(seconds: 20),
-        onTimeout: () => debugPrint('UMP consent timed out'));
+    await done.future.timeout(
+      const Duration(seconds: 20),
+      onTimeout: () => debugPrint('UMP consent timed out'),
+    );
   }
 
   /// Re-opens the consent / privacy options form (required entry point for
@@ -289,13 +326,19 @@ class Ads extends ChangeNotifier {
         placement: 'coin_shop_rewarded',
         rewardedAdLoadCallback: RewardedAdLoadCallback(
           onAdLoaded: (ad) {
+            if (!Entitlements.I.showAds) {
+              ad.dispose();
+              _rewardedLoading = false;
+              return;
+            }
             _rewarded = ad;
             _rewardedLoading = false;
           },
           onAdFailedToLoad: (error) {
             _rewardedLoading = false;
             debugPrint(
-                'RTADS: rewarded load failed (${error.code}): ${error.message}');
+              'RTADS: rewarded load failed (${error.code}): ${error.message}',
+            );
           },
         ),
       );
@@ -308,7 +351,14 @@ class Ads extends ChangeNotifier {
   /// Shows one rewarded video and reports exactly what happened, so the caller
   /// can say "watch the whole video" instead of blaming the network.
   Future<RewardedOutcome> showRewarded() async {
+    if (!Entitlements.I.showAds) return RewardedOutcome.unavailable;
     await init();
+    // Init failed (no network at boot, SDK missing): preloads are no-ops, so
+    // skip the 8 s wait and tell the caller immediately.
+    if (!_ready) {
+      debugPrint('RTADS: rewarded requested before SDK init');
+      return RewardedOutcome.unavailable;
+    }
     if (_rewarded == null) {
       unawaited(preloadRewarded());
       final end = DateTime.now().add(const Duration(seconds: 8));
@@ -349,16 +399,19 @@ class Ads extends ChangeNotifier {
         onAdFailedToShowFullScreenContent: (_, error) {
           failed = true;
           debugPrint(
-              'RTADS: rewarded failed to show ${error.code} ${error.message}');
+            'RTADS: rewarded failed to show ${error.code} ${error.message}',
+          );
           close();
         },
       ),
     );
     try {
-      await ad.showAndTrack(onUserEarnedReward: (_, _) {
-        earned = true;
-        debugPrint('RTADS: rewarded earned');
-      });
+      await ad.showAndTrack(
+        onUserEarnedReward: (_, _) {
+          earned = true;
+          debugPrint('RTADS: rewarded earned');
+        },
+      );
     } catch (e) {
       debugPrint('RTADS: rewarded threw: $e');
       failed = true;
@@ -367,9 +420,12 @@ class Ads extends ChangeNotifier {
     // `show()` resolves the moment the video is presented, not when it closes.
     // Disposing there detached the reward callback, so the user watched the
     // whole video and the coins never arrived. Wait for the close instead.
-    await done.future.timeout(const Duration(minutes: 10), onTimeout: () {
-      debugPrint('RTADS: rewarded close timed out');
-    });
+    await done.future.timeout(
+      const Duration(minutes: 10),
+      onTimeout: () {
+        debugPrint('RTADS: rewarded close timed out');
+      },
+    );
     ad.dispose();
     unawaited(preloadRewarded());
     if (earned) return RewardedOutcome.earned;
@@ -393,13 +449,19 @@ class Ads extends ChangeNotifier {
         placement: 'download_gate_rewarded',
         rewardedAdLoadCallback: RewardedAdLoadCallback(
           onAdLoaded: (ad) {
+            if (!Entitlements.I.showAds) {
+              ad.dispose();
+              _downloadLoading = false;
+              return;
+            }
             _downloadAd = ad;
             _downloadLoading = false;
           },
           onAdFailedToLoad: (error) {
             _downloadLoading = false;
             debugPrint(
-                'download gate load failed (${error.code}): ${error.message}');
+              'download gate load failed (${error.code}): ${error.message}',
+            );
           },
         ),
       );
@@ -413,7 +475,11 @@ class Ads extends ChangeNotifier {
   /// (reward earned, or the user closed it early) and false only when nothing
   /// could be shown. The caller proceeds either way so the app never blocks.
   Future<bool> showDownloadAd() async {
+    if (!Entitlements.I.showAds) return false;
     await init();
+    // Same fast path as rewarded: a failed boot must not freeze the caller for
+    // 6 s before the import is allowed to run.
+    if (!_ready) return false;
     if (_downloadAd == null) {
       unawaited(preloadDownloadAd());
       final end = DateTime.now().add(const Duration(seconds: 6));
@@ -443,9 +509,7 @@ class Ads extends ChangeNotifier {
       ),
     );
     try {
-      await ad.showAndTrack(
-        onUserEarnedReward: (_, _) => earned = true,
-      );
+      await ad.showAndTrack(onUserEarnedReward: (_, _) => earned = true);
     } catch (e) {
       debugPrint('download gate threw: $e');
       close();
@@ -470,13 +534,19 @@ class Ads extends ChangeNotifier {
         placement: 'app_open',
         adLoadCallback: AppOpenAdLoadCallback(
           onAdLoaded: (ad) {
+            if (!Entitlements.I.showAds) {
+              ad.dispose();
+              _appOpenLoading = false;
+              return;
+            }
             _appOpen = ad;
             _appOpenLoading = false;
           },
           onAdFailedToLoad: (error) {
             _appOpenLoading = false;
             debugPrint(
-                'app-open load failed (${error.code}): ${error.message}');
+              'app-open load failed (${error.code}): ${error.message}',
+            );
           },
         ),
       );
@@ -491,6 +561,9 @@ class Ads extends ChangeNotifier {
   Future<void> maybeShowAppOpen() async {
     if (!Entitlements.I.showAds) return;
     await init();
+    // Init failed: no preload will succeed, so return instead of holding the
+    // slot open for ten seconds.
+    if (!_ready) return;
     // Make sure the ad is warming up.
     unawaited(preloadAppOpen());
     final prefs = await SharedPreferences.getInstance();
@@ -615,6 +688,7 @@ class _PlaylistAdCardState extends State<PlaylistAdCard> {
 class _BannerFrame extends StatefulWidget {
   final String unitId;
   final bool inline;
+
   /// A preloaded banner ad to show immediately (playlist placement). When null,
   /// the frame loads on demand.
   final BannerAd? preloadedAd;
@@ -691,6 +765,8 @@ class _BannerFrameState extends State<_BannerFrame>
   Future<void> _load() async {
     if (!Entitlements.I.showAds) return;
     if (_loading) return;
+    // Already showing a loaded banner: never replace it from a stale retry.
+    if (_visible && _ad != null) return;
     _loading = true;
     try {
       await Ads.I.init();
@@ -700,17 +776,22 @@ class _BannerFrameState extends State<_BannerFrame>
       // whose creative does not paint, which is the black strip users saw.
       AdSize size = AdSize.banner;
       if (!widget.inline) {
-        final width =
-            (MediaQuery.sizeOf(context).width - 24).truncate().clamp(300, 1200);
-        size = await AdSize
-                .getLargeAnchoredAdaptiveBannerAdSizeWithOrientation(
-                    MediaQuery.orientationOf(context), width) ??
+        final width = (MediaQuery.sizeOf(context).width - 24).truncate().clamp(
+          300,
+          1200,
+        );
+        size =
+            await AdSize.getLargeAnchoredAdaptiveBannerAdSizeWithOrientation(
+              MediaQuery.orientationOf(context),
+              width,
+            ) ??
             AdSize.banner;
       }
       if (!mounted) return;
       debugPrint(
-          'RTADS: banner request ${widget.inline ? 'inline' : 'sticky'} '
-          'unit=${widget.unitId} ${size.width}x${size.height}');
+        'RTADS: banner request ${widget.inline ? 'inline' : 'sticky'} '
+        'unit=${widget.unitId} ${size.width}x${size.height}',
+      );
       final ad = RevenueCatAdMob.createBannerAd(
         adUnitId: widget.unitId,
         size: size,
@@ -725,6 +806,7 @@ class _BannerFrameState extends State<_BannerFrame>
               return;
             }
             _attempt = 0;
+            _retry?.cancel();
             debugPrint('RTADS: banner loaded (${size.width}x${size.height})');
             setState(() => _visible = true);
           },
@@ -732,21 +814,13 @@ class _BannerFrameState extends State<_BannerFrame>
           onAdFailedToLoad: (ad, error) {
             ad.dispose();
             if (identical(_ad, ad)) _ad = null;
-            debugPrint('RTADS: banner failed (${error.code}) '
-                '${error.code == 0 ? "network/DNS unreachable — " : ""}'
-                '${error.message}');
+            debugPrint(
+              'RTADS: banner failed (${error.code}) '
+              '${error.code == 0 ? "network/DNS unreachable — " : ""}'
+              '${error.message}',
+            );
             if (!mounted) return;
-            // Back off instead of hammering the network: 30 s → 60 s → 2 min.
-            _attempt++;
-            final delay = switch (_attempt) {
-              1 => const Duration(seconds: 30),
-              2 => const Duration(seconds: 60),
-              _ => const Duration(minutes: 2),
-            };
-            _retry?.cancel();
-            _retry = Timer(delay, () {
-              if (mounted) _load();
-            });
+            _scheduleRetry();
           },
         ),
       );
@@ -754,9 +828,29 @@ class _BannerFrameState extends State<_BannerFrame>
       await ad.load();
     } catch (e) {
       debugPrint('RTADS: banner setup failed: $e');
+      // Drop a half-loaded ad so the retry starts clean.
+      _ad?.dispose();
+      _ad = null;
+      // A setup throw (SDK missing, bad size on a weird display) used to leave
+      // the slot permanently blank. Treat it like a failed load and back off.
+      if (mounted) _scheduleRetry();
     } finally {
       _loading = false;
     }
+  }
+
+  /// Back off instead of hammering the network: 30 s → 60 s → 2 min.
+  void _scheduleRetry() {
+    _attempt++;
+    final delay = switch (_attempt) {
+      1 => const Duration(seconds: 30),
+      2 => const Duration(seconds: 60),
+      _ => const Duration(minutes: 2),
+    };
+    _retry?.cancel();
+    _retry = Timer(delay, () {
+      if (mounted) _load();
+    });
   }
 
   @override
@@ -781,15 +875,24 @@ class _BannerFrameState extends State<_BannerFrame>
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Row(children: [
-                      Icon(Icons.info_outline,
-                          size: 12, color: scheme.onSurfaceVariant),
-                      const SizedBox(width: 4),
-                      Text('Ad',
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.info_outline,
+                          size: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Ad',
                           style: TextStyle(
-                              fontSize: 10, color: scheme.onSurfaceVariant)),
-                      const Spacer(),
-                    ]),
+                            fontSize: 10,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const Spacer(),
+                      ],
+                    ),
                     const SizedBox(height: 2),
                     SizedBox(
                       width: ad.size.width.toDouble(),

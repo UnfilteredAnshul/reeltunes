@@ -21,6 +21,7 @@ import 'folder_access.dart';
 import 'library_sync.dart';
 import 'media_notification.dart';
 import 'models.dart';
+import 'platform_ui.dart';
 
 class RtPlayer extends ChangeNotifier {
   RtPlayer._() {
@@ -48,50 +49,62 @@ class RtPlayer extends ChangeNotifier {
   bool shuffleOn = true;
 
   bool _wasPlayingBeforeInterruption = false;
+
   /// Set while "Keep playing during calls" is holding playback through an
   /// interruption. A play() issued while the call UI owns audio focus is
   /// rejected, so we retry instead of giving up after one attempt.
   Timer? _callHold;
+
   /// Engine volume, 0..1. Session-only: a fresh launch starts at full volume so
   /// a muted phone is never mistaken for broken audio.
   double volume = 1.0;
   double _volumeBeforeMute = 1.0;
   int _targetLoops = 1;
+
   /// Passes of the CURRENT track that have reached their tail. "3 loops" = the
   /// track plays 3 full times, so with a 3-5 range you get exactly 3, 4 or 5
   /// plays. Counted from the last-stretch tick, which fires even when the
   /// app is backgrounded and the position stream is sparse.
   int _played = 0;
+
   /// True once the current pass reached its last stretch, so one pass can
   /// never be counted twice by consecutive ticks.
   bool _endSeen = false;
+
   /// True once the engine has been told that the pass in flight is the last
   /// one. LoopMode is flipped off at the START of that pass, never near its
   /// end: a platform call that lands late is exactly what made a finished clip
   /// replay for a moment before the next one started.
   bool _finalPassArmed = false;
+
   /// The loop target is latched the first time a real duration is known, so
   /// Smart's short-clip boost sees the actual length (not 0 during load).
   bool _targetLatched = false;
   Duration _lastPos = Duration.zero;
+
   /// Queue row the [_lastPos] tick belongs to. When this differs from
   /// [queueIndex] the position went to zero because a NEW track started, not
   /// because the current one wrapped.
   int _tickIndex = -1;
+
   /// Position ticks inside this window are seek artefacts, not a pass wrap.
   DateTime _ignoreWrapUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
   /// Index changes inside this window are user/deck-driven, not "a track
   /// finished its loops" — Smart learning must not treat a skip as a vote.
   DateTime _manualAdvanceUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
   /// Consecutive failed loads. Broken files are skipped, but if EVERY file
   /// fails we must stop instead of looping forever (that loop was the
   /// "crashes 2 s after tapping play").
   int _loadFailures = 0;
+
   /// True while `removeIfCurrent` is mutating both the engine playlist and our
   /// `queue`. Index/completion events fired by the platform mid-surgery would
   /// otherwise be interpreted as "a track finished" and move the UI to a row
   /// that does not match what is actually playing.
   bool _queueSurgery = false;
+
   /// Guards the cycle reload: `completed` can land while the new source list
   /// is still loading, and wrapping twice would reshuffle and reload again.
   bool _wrapping = false;
@@ -148,24 +161,26 @@ class RtPlayer extends ChangeNotifier {
       unawaited(PlaybackNotification.clear());
       return;
     }
-    final total = ap.duration?.inMilliseconds ??
-        (t.durationMs > 0 ? t.durationMs : 0);
-    unawaited(PlaybackNotification.update(
-      id: t.id,
-      title: t.title,
-      artist: playingFrom.isNotEmpty && playingFrom != 'All'
-          ? '$playingFrom · ${t.source}'
-          : t.source,
-      album: playingFrom.isNotEmpty && playingFrom != 'All'
-          ? playingFrom
-          : 'ReelTunes',
-      cover: coverIndexFor(t.id),
-      playing: ap.playing,
-      positionMs: ap.position.inMilliseconds,
-      durationMs: total,
-      hasNext: queue.length > 1,
-      hasPrevious: queue.length > 1,
-    ));
+    final total =
+        ap.duration?.inMilliseconds ?? (t.durationMs > 0 ? t.durationMs : 0);
+    unawaited(
+      PlaybackNotification.update(
+        id: t.id,
+        title: t.title,
+        artist: playingFrom.isNotEmpty && playingFrom != 'All'
+            ? '$playingFrom · ${t.source}'
+            : t.source,
+        album: playingFrom.isNotEmpty && playingFrom != 'All'
+            ? playingFrom
+            : 'ReelTunes',
+        cover: coverIndexFor(t.id),
+        playing: ap.playing,
+        positionMs: ap.position.inMilliseconds,
+        durationMs: total,
+        hasNext: queue.length > 1,
+        hasPrevious: queue.length > 1,
+      ),
+    );
   }
 
   Future<void> _boot() async {
@@ -225,13 +240,12 @@ class RtPlayer extends ChangeNotifier {
   }
 
   // ---- streams for UI ----
-  Stream<Duration> get positionStream => _booted
-      ? _ap!.positionStream
-      : const Stream<Duration>.empty();
-  Stream<Duration?> get durationStream => _booted
-      ? _ap!.durationStream
-      : const Stream<Duration?>.empty();
+  Stream<Duration> get positionStream =>
+      _booted ? _ap!.positionStream : const Stream<Duration>.empty();
+  Stream<Duration?> get durationStream =>
+      _booted ? _ap!.durationStream : const Stream<Duration?>.empty();
   Duration? get duration => _booted ? _ap!.duration : null;
+
   /// Authoritative play/pause state straight from the engine — used by UI
   /// that must reflect the button state instantly (mini bar pause/play).
   Stream<bool> get playingStream =>
@@ -315,10 +329,12 @@ class RtPlayer extends ChangeNotifier {
     return true;
   }
 
-  Future<void> play(Track t,
-      {List<Track>? context,
-      String? playingFrom,
-      bool freshCycle = false}) async {
+  Future<void> play(
+    Track t, {
+    List<Track>? context,
+    String? playingFrom,
+    bool freshCycle = false,
+  }) async {
     final ctx = context ?? queue;
     this.playingFrom = playingFrom ??
         (AppStore.I.selectedFolderId == null
@@ -410,41 +426,65 @@ class RtPlayer extends ChangeNotifier {
     AppStore.I.setLastPlayedId(t.id);
     _silentFire();
     try {
-      final sources = <AudioSource>[for (final q in queue) _sourceFor(q)];
-      // One source per queue row — never a nested ConcatenatingAudioSource.
-      // With nesting, the player's own playlist has a single child while
-      // `queue` has N rows, so `removeAudioSourceAt(i)` deleted the whole
-      // nested playlist (or threw) and the UI/engine drifted apart.
-      await _ap!.setAudioSources(
-        sources,
-        initialIndex: queueIndex.clamp(0, sources.length - 1),
-      );
-      if (resumeAtMs > 0) {
-        try {
-          await _ap!.seek(Duration(milliseconds: resumeAtMs));
-        } catch (_) {/* a shorter file just starts at the head */}
-      }
-      _rememberDuration(t);
-      // Draw this track's loop count AFTER loading, so the engine duration
-      // (and therefore Smart's short-clip boost) is already known.
-      _newTrackLoops();
-      // just_audio's play() completes when playback STOPS, so awaiting it here
-      // would freeze every subsequent state update.
-      unawaited(_ap!.play());
-      _loadFailures = 0;
-      _pushMediaState();
+      await _loadQueue(resumeAtMs);
     } catch (e, s) {
+      // A dead content:// path — a fresh import whose grant had not settled,
+      // or a folder that moved — looks exactly like a broken file. Rebuild the
+      // stored paths from the live folders first.
+      final repaired = await LibrarySync.repairDeadPaths();
+      // Some providers fail the whole queue load when one row cannot open, so
+      // drop the dead rows and retry. This is what used to need a restart:
+      // the launch scan rewrote the same paths by accident.
+      final pruned = await _pruneDeadQueueRows();
+      if (repaired || pruned > 0) {
+        try {
+          await _loadQueue(resumeAtMs);
+          _silentFire();
+          return;
+        } catch (_) {
+          // Fall through to the settling delay below.
+        }
+      }
+      // Even when every stored path already looks correct the provider may
+      // still be settling the grant it handed the picker. Give it a moment
+      // and retry once before declaring the file broken.
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      try {
+        await _loadQueue(resumeAtMs);
+        _silentFire();
+        return;
+      } catch (_) {
+        // Fall through to the single-row retry / error path below.
+      }
+      // One unreadable row in the context queue must not block a good tap.
+      // Retry with only the audio the user asked for.
+      if (queue.length > 1) {
+        final savedQueue = queue;
+        final savedIndex = queueIndex;
+        queue = [savedQueue[savedIndex]];
+        queueIndex = 0;
+        try {
+          await _loadQueue(resumeAtMs);
+          _silentFire();
+          return;
+        } catch (_) {
+          // Restore the real queue for the error path below.
+          queue = savedQueue;
+          queueIndex = savedIndex;
+        }
+      }
       // A lapsed SAF grant looks exactly like a broken file: the audios are
       // on disk, but every content:// path fails to open ("Source error").
       // Skipping would cascade this error through the whole queue, so check
       // the folder first and ask for a re-link instead.
       if (await _folderAccessLost()) {
         reportError(
-            'audios folder lost access',
-            e,
-            s,
-            userMessage: 'Your audios folder needs reconnecting. '
-                'Tap Settings → Audios folder.');
+          'audios folder lost access',
+          e,
+          s,
+          userMessage: 'Your audios folder needs reconnecting. '
+              'Tap Settings → Audios folder.',
+        );
         _silentFire();
         return;
       }
@@ -456,6 +496,68 @@ class RtPlayer extends ChangeNotifier {
       if (_loadFailures <= queue.length) skipNext();
     }
     _silentFire();
+  }
+
+  /// Hands the whole queue to the engine and starts the current row. Split out
+  /// of [_startCurrent] so a repaired path can retry the exact same load.
+  Future<void> _loadQueue(int resumeAtMs) async {
+    final t = queue[queueIndex];
+    final sources = <AudioSource>[for (final q in queue) _sourceFor(q)];
+    // One source per queue row — never a nested ConcatenatingAudioSource.
+    // With nesting, the player's own playlist has a single child while
+    // `queue` has N rows, so `removeAudioSourceAt(i)` deleted the whole
+    // nested playlist (or threw) and the UI/engine drifted apart.
+    await _ap!.setAudioSources(
+      sources,
+      initialIndex: queueIndex.clamp(0, sources.length - 1),
+    );
+    if (resumeAtMs > 0) {
+      try {
+        await _ap!.seek(Duration(milliseconds: resumeAtMs));
+      } catch (_) {
+        /* a shorter file just starts at the head */
+      }
+    }
+    _rememberDuration(t);
+    // Draw this track's loop count AFTER loading, so the engine duration
+    // (and therefore Smart's short-clip boost) is already known.
+    _newTrackLoops();
+    // just_audio's play() completes when playback STOPS, so awaiting it here
+    // would freeze every subsequent state update.
+    unawaited(_ap!.play());
+    _loadFailures = 0;
+    _pushMediaState();
+  }
+
+  /// Removes queue rows whose file cannot be opened right now, keeping the row
+  /// the user tapped so the error path can still name it. Returns how many
+  /// rows were dropped. Used only after a failed load: probing every path is
+  /// too expensive for the normal case, but it is exactly what makes a fresh
+  /// import play without an app restart when one sibling file is dead.
+  Future<int> _pruneDeadQueueRows() async {
+    if (queue.isEmpty || queueIndex < 0 || queueIndex >= queue.length) return 0;
+    final currentPath = queue[queueIndex].path;
+    final paths = <String>[
+      for (final q in queue)
+        if (q.path != currentPath && q.path.startsWith('content://')) q.path,
+    ];
+    if (paths.isEmpty) return 0;
+    final bad = (await FolderAccess.keepAccess(paths)).toSet();
+    if (bad.isEmpty) return 0;
+    final currentId = queue[queueIndex].id;
+    final kept = [
+      for (final q in queue)
+        if (q.path == currentPath ||
+            !q.path.startsWith('content://') ||
+            !bad.contains(q.path))
+          q,
+    ];
+    if (kept.isEmpty) return 0;
+    final dropped = queue.length - kept.length;
+    queue = kept;
+    final idx = queue.indexWhere((q) => q.id == currentId);
+    queueIndex = idx >= 0 ? idx : 0;
+    return dropped;
   }
 
   /// True when the audios folder itself stopped answering. A lapsed SAF grant
@@ -589,8 +691,9 @@ class RtPlayer extends ChangeNotifier {
   }
 
   /// Speaker tap: mute at 0, restore the previous level on the second tap.
-  Future<void> toggleMute() =>
-      setVolume(volume > 0 ? 0 : (_volumeBeforeMute > 0 ? _volumeBeforeMute : 1));
+  Future<void> toggleMute() => setVolume(
+        volume > 0 ? 0 : (_volumeBeforeMute > 0 ? _volumeBeforeMute : 1),
+      );
 
   Future<void> seek(double fraction) async {
     await _whenReady();
@@ -846,9 +949,7 @@ class RtPlayer extends ChangeNotifier {
     if (!queuePlayable) return;
     // The last queue item ends here instead of an index change — record its
     // custom-range completion before wrapping (same Smart-learning signal).
-    if (loop == RtLoop.customRange &&
-        _targetLoops > 0 &&
-        _finalPassArmed) {
+    if (loop == RtLoop.customRange && _targetLoops > 0 && _finalPassArmed) {
       AppStore.I.recordLoopCount(_targetLoops);
     }
     _markManualAdvance();
@@ -890,37 +991,55 @@ class RtPlayer extends ChangeNotifier {
 
   /// Audio-focus interruptions (calls, alarms, other apps).
   ///
-  /// Pausing is the default. With "Keep playing during calls" on, playback is
-  /// held through a pause-type interruption instead: `play()` is retried until
-  /// the call is over, because a single call can be rejected while the call UI
-  /// owns focus (which made the audio go silent for the rest of the track and
-  /// only come back on the NEXT one).
+  /// Two separate choices decide the outcome:
+  /// - "Pause when other media plays" (default on): another app starting
+  ///   audio pauses ReelTunes instead of the two playing over each other.
+  /// - "Keep playing during calls": an actual phone call follows that
+  ///   checkbox instead, because the call is not "another media app".
   ///
   /// Nothing ever resumes on its own when an interruption ends. That automatic
   /// resume was the "audio starts playing after I close reels" bug: another app
   /// going quiet must leave the player exactly as the user left it.
-  void _onInterruption(asess.AudioInterruptionEvent e) {
-    if (e.begin) {
-      _wasPlayingBeforeInterruption = playing;
-      // A duck (notification sound, navigation prompt) never pauses. The OS
-      // lowers the whole media stream while the other app holds transient
-      // focus. Unless the user allowed that dip, take focus straight back so
-      // the volume never drops.
-      if (e.type == asess.AudioInterruptionType.duck) {
-        if (!AppStore.I.lowerVolumeForOtherAudio) unawaited(_reclaimFocus());
-        return;
-      }
+  Future<void> _onInterruption(asess.AudioInterruptionEvent e) async {
+    if (!e.begin) {
+      _stopHold();
+      _wasPlayingBeforeInterruption = false;
+      return;
+    }
+    _wasPlayingBeforeInterruption = playing;
+    // A duck is a notification / short clip, never a call. Anything else may
+    // be a call: ask Android, because audio_session reports both as a
+    // pause-type interruption.
+    final isCall =
+        e.type != asess.AudioInterruptionType.duck && await PlatformUi.inCall();
+
+    if (isCall) {
       if (!AppStore.I.playDuringCalls) {
-        _ap?.pause();
+        await _ap?.pause();
         return;
       }
-      // Only defend a pass that was really in flight — a player the user
+      // Only defend a pass that was really in flight - a player the user
       // paused must never start by itself, call or not.
       if (_wasPlayingBeforeInterruption) _holdThroughInterruption();
       return;
     }
-    _stopHold();
-    _wasPlayingBeforeInterruption = false;
+
+    // Another app wants the audio. The setting decides who wins. A player the
+    // user already paused stays paused; never start it from here.
+    if (!_wasPlayingBeforeInterruption) return;
+    if (AppStore.I.pauseForOtherMedia) {
+      _stopHold();
+      await _ap?.pause();
+      return;
+    }
+    if (e.type == asess.AudioInterruptionType.duck) {
+      // Let the OS lower the stream when the user allows it. Otherwise take
+      // focus back so the volume never dips.
+      if (!AppStore.I.lowerVolumeForOtherAudio) unawaited(_reclaimFocus());
+      return;
+    }
+    // A pause-type interruption takes focus away: ask for it back.
+    unawaited(_reclaimFocus());
   }
 
   /// Cancels a duck by dropping and immediately re-requesting audio focus.
@@ -961,7 +1080,9 @@ class RtPlayer extends ChangeNotifier {
 
     reassert();
     _callHold = Timer.periodic(
-        const Duration(milliseconds: 700), (_) => reassert());
+      const Duration(milliseconds: 700),
+      (_) => reassert(),
+    );
   }
 
   void _stopHold() {
@@ -1054,10 +1175,9 @@ class RtPlayer extends ChangeNotifier {
     if (ap == null || queue.isEmpty) return;
     final target = index.clamp(0, queue.length - 1);
     try {
-      await ap.setAudioSources(
-        [for (final q in queue) _sourceFor(q)],
-        initialIndex: target,
-      );
+      await ap.setAudioSources([
+        for (final q in queue) _sourceFor(q),
+      ], initialIndex: target);
       queueIndex = target;
       current = queue[target];
       _newTrackLoops();

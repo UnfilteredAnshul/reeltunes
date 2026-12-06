@@ -21,4 +21,37 @@ void main() {
       expect(linkProblem('   '), 'Paste a link first');
     });
   });
+
+  group('canonicalLink', () {
+    test('the same reel with tracking params is one identity', () {
+      final plain = canonicalLink('https://www.instagram.com/reel/ABC123/');
+      expect(
+        canonicalLink(
+          'https://www.instagram.com/reel/ABC123/?igsh=MTZ0b2V4YW1wbGU%3D',
+        ),
+        plain,
+      );
+      expect(
+        canonicalLink('https://instagram.com/reel/ABC123?utm_source=share'),
+        plain,
+      );
+    });
+
+    test('scheme, www and a trailing slash do not change identity', () {
+      expect(
+        canonicalLink('https://www.tiktok.com/@user/video/123/'),
+        canonicalLink('tiktok.com/@user/video/123'),
+      );
+    });
+
+    test('different reels from the same account stay distinct', () {
+      final first = canonicalLink(
+        'https://www.instagram.com/reel/AAA111/?igsh=one',
+      );
+      final second = canonicalLink(
+        'https://www.instagram.com/reel/BBB222/?igsh=two',
+      );
+      expect(first, isNot(second));
+    });
+  });
 }

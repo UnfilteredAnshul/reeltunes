@@ -4,4 +4,8 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_background" />
     <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <!-- Android 13+ themed icons and some OEM media surfaces (Motorola's
+         player widget) tint the monochrome layer. Without it that slot is
+         blank, which looked like a missing app icon. -->
+    <monochrome android:drawable="@mipmap/ic_launcher_foreground" />
 </adaptive-icon>

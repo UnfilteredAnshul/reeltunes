@@ -25,7 +25,8 @@
         android:label="ReelTunes"
         android:name="${applicationName}"
         android:extractNativeLibs="true"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher">
         <!-- AdMob application id for ReelTunes. Must match the account that
              owns the ad units in lib/ad_config.dart, or every request fails
              with "invalid request". -->

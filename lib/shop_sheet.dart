@@ -37,18 +37,25 @@ class CoinBalanceChip extends StatelessWidget {
               borderRadius: BorderRadius.circular(20),
               border: Border.all(color: const Color(0xFFE3B23C)),
             ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.monetization_on_rounded,
-                  size: 18, color: Color(0xFFB07D00)),
-              const SizedBox(width: 4),
-              Text(
-                '${CoinWallet.I.balance}',
-                style: const TextStyle(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.monetization_on_rounded,
+                  size: 18,
+                  color: Color(0xFFB07D00),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  '${CoinWallet.I.balance}',
+                  style: const TextStyle(
                     fontWeight: FontWeight.w700,
                     color: Color(0xFF6B4B00),
-                    fontSize: 13),
-              ),
-            ]),
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -97,11 +104,17 @@ class _ShopSheetState extends State<_ShopSheet> {
             showTopToast(context, '+${CoinWallet.coinsPerAd} coin');
           }
         case RewardedOutcome.dismissedEarly:
-          showTopToast(context, 'Watch the whole video to earn the coin.',
-              error: true);
+          showTopToast(
+            context,
+            'Watch the whole video to earn the coin.',
+            error: true,
+          );
         case RewardedOutcome.unavailable:
-          showTopToast(context, 'No ad available right now — try again.',
-              error: true);
+          showTopToast(
+            context,
+            'No ad available right now — try again.',
+            error: true,
+          );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -123,17 +136,19 @@ class _ShopSheetState extends State<_ShopSheet> {
       out.add(
         Padding(
           padding: const EdgeInsets.only(bottom: 6),
-          child: Row(children: [
-            const Icon(Icons.check_circle, size: 16, color: coinGold),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                '${p.title} active until '
-                '${_when(CoinWallet.I.perkUntil(p.id))}',
-                style: Theme.of(context).textTheme.bodySmall,
+          child: Row(
+            children: [
+              const Icon(Icons.check_circle, size: 16, color: coinGold),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${p.title} active until '
+                  '${_when(CoinWallet.I.perkUntil(p.id))}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               ),
-            ),
-          ]),
+            ],
+          ),
         ),
       );
     }
@@ -144,9 +159,11 @@ class _ShopSheetState extends State<_ShopSheet> {
     if (_busy) return;
     final coins = CoinWallet.I;
     if (!coins.canAfford(p)) {
-      showTopToast(context,
-          'Need ${p.cost} coin${p.cost == 1 ? '' : 's'} — watch an ad to earn more',
-          error: true);
+      showTopToast(
+        context,
+        'Need ${p.cost} coin${p.cost == 1 ? '' : 's'} — watch an ad to earn more',
+        error: true,
+      );
       return;
     }
     setState(() => _busy = true);
@@ -154,11 +171,10 @@ class _ShopSheetState extends State<_ShopSheet> {
     if (!mounted) return;
     setState(() => _busy = false);
     showTopToast(
-        context,
-        ok
-            ? '${p.title} active'
-            : 'Not enough coins',
-        error: !ok);
+      context,
+      ok ? '${p.title} active' : 'Not enough coins',
+      error: !ok,
+    );
   }
 
   @override
@@ -167,87 +183,107 @@ class _ShopSheetState extends State<_ShopSheet> {
     final scheme = Theme.of(context).colorScheme;
     final coins = CoinWallet.I;
 
-    return ListenableBuilder(
-      listenable: coins,
-      builder: (context, _) => SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(children: [
-                const Icon(Icons.monetization_on_rounded,
-                    color: coinGold, size: 28),
-                const SizedBox(width: 10),
-                Text('Coin shop',
-                    style:
-                        text.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
-                const Spacer(),
-                CoinBalanceChip(),
-              ]),
-              const SizedBox(height: 6),
-              Text(
-                'Watch a short video, earn ${CoinWallet.coinsPerAd} coin per '
-                'view, and spend them on timed perks. Coins do not change your '
-                'plan — Pro or trial hide this shop entirely.',
-                style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 14),
-              // The gold earn button.
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: coinGoldLight,
-                  foregroundColor: coinInk,
-                  minimumSize: const Size.fromHeight(52),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14)),
+    return SafeArea(
+      top: false,
+      child: ListenableBuilder(
+        listenable: coins,
+        builder: (context, _) => SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.monetization_on_rounded,
+                      color: coinGold,
+                      size: 28,
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      'Coin shop',
+                      style: text.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    CoinBalanceChip(),
+                  ],
                 ),
-                onPressed: _busy ? null : _watchAd,
-                icon: _busy
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: coinInk))
-                    : const Icon(Icons.smart_display_rounded),
-                label: Text(
-                  _busy
-                      ? 'Loading ad…'
-                      : 'Watch ad · +${CoinWallet.coinsPerAd} coin',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                const SizedBox(height: 6),
+                Text(
+                  'Watch a short video, earn ${CoinWallet.coinsPerAd} coin per '
+                  'view, and spend them on timed perks. Coins do not change your '
+                  'plan — Pro or trial hide this shop entirely.',
+                  style: text.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
-              ),
-              if (_activePerks().isNotEmpty) ...[
-                const SizedBox(height: 10),
-                ..._activePerks(),
-              ],
-              const SizedBox(height: 18),
-              Text('Perks',
-                  style: text.titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
-              for (final p in CoinWallet.perks) ...[
-                _ShopTile(
-                  icon: p.icon,
-                  title: p.title,
-                  subtitle: coins.isPerkActive(p.id)
-                      ? 'Active until ${_when(coins.perkUntil(p.id))}'
-                      : p.subtitle,
-                  cost: p.cost,
-                  active: coins.isPerkActive(p.id),
-                  enabled: !_busy && coins.canAfford(p),
-                  onBuy: () => _buy(p),
+                const SizedBox(height: 14),
+                // The gold earn button.
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: coinGoldLight,
+                    foregroundColor: coinInk,
+                    minimumSize: const Size.fromHeight(52),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: _busy ? null : _watchAd,
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: coinInk,
+                          ),
+                        )
+                      : const Icon(Icons.smart_display_rounded),
+                  label: Text(
+                    _busy
+                        ? 'Loading ad…'
+                        : 'Watch ad · +${CoinWallet.coinsPerAd} coin',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                if (_activePerks().isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  ..._activePerks(),
+                ],
+                const SizedBox(height: 18),
+                Text(
+                  'Perks',
+                  style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 8),
+                for (final p in CoinWallet.perks) ...[
+                  _ShopTile(
+                    icon: p.icon,
+                    title: p.title,
+                    subtitle: coins.isPerkActive(p.id)
+                        ? 'Active until ${_when(coins.perkUntil(p.id))}'
+                        : p.subtitle,
+                    cost: p.cost,
+                    active: coins.isPerkActive(p.id),
+                    enabled: !_busy && coins.canAfford(p),
+                    onBuy: () => _buy(p),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                const SizedBox(height: 14),
+                Text(
+                  'Prefer no ads permanently? Pro also removes the limits.',
+                  textAlign: TextAlign.center,
+                  style: text.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
               ],
-              const SizedBox(height: 14),
-              Text(
-                'Prefer no ads permanently? Pro also removes the limits.',
-                textAlign: TextAlign.center,
-                style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -284,48 +320,67 @@ class _ShopTile extends StatelessWidget {
         color: scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(14),
       ),
-      child: Row(children: [
-        Icon(icon, color: scheme.onSurfaceVariant),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(children: [
-                Flexible(
-                    child: Text(title,
-                        style:
-                            text.titleSmall?.copyWith(fontWeight: FontWeight.w600))),
-                if (active) ...[
-                  const SizedBox(width: 6),
-                  const Icon(Icons.check_circle, size: 16, color: coinGold),
-                ],
-              ]),
-              const SizedBox(height: 2),
-              Text(subtitle,
-                  style: text.bodySmall
-                      ?.copyWith(color: scheme.onSurfaceVariant)),
-            ],
+      child: Row(
+        children: [
+          Icon(icon, color: scheme.onSurfaceVariant),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        title,
+                        style: text.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (active) ...[
+                      const SizedBox(width: 6),
+                      const Icon(Icons.check_circle, size: 16, color: coinGold),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: text.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(width: 8),
-        TextButton(
-          onPressed: enabled ? onBuy : null,
-          style: TextButton.styleFrom(
-            foregroundColor: coinInk,
-            backgroundColor: enabled ? coinGoldLight : scheme.surfaceContainer,
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20)),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: enabled ? onBuy : null,
+            style: TextButton.styleFrom(
+              foregroundColor: coinInk,
+              backgroundColor: enabled
+                  ? coinGoldLight
+                  : scheme.surfaceContainer,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.monetization_on_rounded, size: 16),
+                const SizedBox(width: 4),
+                Text(
+                  '$cost',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
           ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.monetization_on_rounded, size: 16),
-            const SizedBox(width: 4),
-            Text('$cost',
-                style: const TextStyle(fontWeight: FontWeight.w700)),
-          ]),
-        ),
-      ]),
+        ],
+      ),
     );
   }
 }

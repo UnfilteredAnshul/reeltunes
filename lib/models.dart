@@ -41,9 +41,11 @@ class Track {
   /// are matched, and it is what the metadata mirror stores (URIs do not
   /// survive a reinstall, names do).
   String fileName;
+
   /// The link this track was extracted from (`''` for imports). Used to stop
   /// the same reel being added twice.
   String sourceUrl;
+
   /// SAF tree the file was picked from (`''` when it lives inside the audios
   /// folder). Android drops per-file grants on uninstall, so the folder is what
   /// the user reconnects after a reinstall; the name inside it is then used to
@@ -51,6 +53,7 @@ class Track {
   String sourceTree;
   int durationMs; // filled after the first successful load
   List<String> folderIds;
+
   /// Epoch ms this audio was added to ReelTunes. This is the add moment, not
   /// the file's timestamp: removing and re-adding an audio must put it back on
   /// top of "Recently added".
@@ -105,10 +108,54 @@ class SourceFolder {
   SourceFolder({required this.uri, required this.name});
 
   Map<String, dynamic> toMap() => {'uri': uri, 'name': name};
-  static SourceFolder fromMap(Map<String, dynamic> m) => SourceFolder(
-        uri: m['uri']?.toString() ?? '',
-        name: m['name']?.toString() ?? 'Imported files',
-      );
+  static SourceFolder fromMap(Map<String, dynamic> m) {
+    final uri = m['uri']?.toString() ?? '';
+    final stored = m['name']?.toString().trim() ?? '';
+    final derived = folderNameFromTree(uri);
+    final generic =
+        stored.isEmpty || stored == 'Imported files' || stored == 'Folder';
+    return SourceFolder(uri: uri, name: generic ? derived : stored);
+  }
+}
+
+/// Best-effort folder name from a SAF tree URI. The picker stores the display
+/// name, but older records only kept the tree URI; stripping it gives
+/// `primary:Movies/Reels` -> `Reels` instead of a generic label.
+String folderNameFromTree(String uri) {
+  if (uri.isEmpty) return 'Folder';
+  try {
+    final decoded = Uri.decodeComponent(uri);
+    const marker = '/tree/';
+    final at = decoded.indexOf(marker);
+    final id = at >= 0 ? decoded.substring(at + marker.length) : decoded;
+    final clean = id.split('?').first;
+    final tail =
+        clean.contains(':') ? clean.substring(clean.indexOf(':') + 1) : clean;
+    final parts = tail.split('/').where((s) => s.trim().isNotEmpty).toList();
+    if (parts.isNotEmpty) return parts.last.trim();
+  } catch (_) {
+    /* a malformed URI just falls back */
+  }
+  return 'Folder';
+}
+
+/// True for a tree URI that names an actual folder (not a provider pseudo-id
+/// such as `tree/msf:`). Older builds synthesised those for single-file picks
+/// from MediaStore/Downloads; they can never be reconnected, so they must not
+/// show up as phantom rows in the reconnect list.
+bool isUsableTreeUri(String uri) {
+  if (!uri.contains('/tree/')) return false;
+  try {
+    final decoded = Uri.decodeComponent(uri);
+    const marker = '/tree/';
+    final id = decoded.substring(decoded.indexOf(marker) + marker.length);
+    final clean = id.split('?').first;
+    final tail =
+        clean.contains(':') ? clean.substring(clean.indexOf(':') + 1) : clean;
+    return tail.trim().isNotEmpty;
+  } catch (_) {
+    return false;
+  }
 }
 
 /// Central app state — library + settings. Single instance `AppStore.I`.
@@ -163,6 +210,19 @@ class AppStore extends ChangeNotifier {
   /// launch; a real reinstall wipes prefs, so it is asked again there.
   bool restorePromptSeen = false;
 
+  /// The reconnect-imported-folders sheet was already shown in this install.
+  /// It is a reinstall-only prompt: prefs are wiped by an uninstall, so this
+  /// starts false exactly once after a reinstall and is never mirrored. After
+  /// that the list stays available in Settings → Storage.
+  bool reconnectPromptSeen = false;
+
+  void markReconnectPromptSeen() {
+    if (reconnectPromptSeen) return;
+    reconnectPromptSeen = true;
+    _prefs.setBool('reconnectPromptSeen', true);
+    notifyListeners();
+  }
+
   void setAudiosFolder({
     required bool linked,
     String uri = '',
@@ -187,17 +247,24 @@ class AppStore extends ChangeNotifier {
   /// again" checkbox that flips this off; Settings can turn it back on.
   bool confirmPlaylistDelete = true;
   bool playDuringCalls = false; // keep audio playing when a call comes in
+  /// Pause as soon as another app starts playing audio (reels, another music
+  /// player, a video). Default ON: two audios at once is the annoying case.
+  bool pauseForOtherMedia = true;
+
   /// Let the OS duck the music while a notification sound or another app's
-  /// short clip plays. Off by default: the volume dip is the "attenuation"
-  /// users hear on every WhatsApp notification.
+  /// short clip plays. Only relevant when "Pause when other media plays" is
+  /// off; off by default so the volume never dips on a WhatsApp notification.
   bool lowerVolumeForOtherAudio = false;
+
   /// Whether the player and media notification survive swiping the app out of
   /// recents. Default OFF (strict): swiping kills playback and the notification.
   /// Absolute — whatever the checkbox says is what happens.
   bool surviveRecentsSwipe = false;
+
   /// Sleep timer is armed. Free users get a fixed 30 minutes; Pro users can
   /// pick from presets or set a custom time.
   bool sleepTimerOn = false;
+
   /// Sleep timer minutes remaining. 0 = off. Free tier is locked to 30.
   int sleepTimerMinutes = 30;
   SortBy sortBy = SortBy.dateAdded; // All audios: newest first
@@ -283,8 +350,7 @@ class AppStore extends ChangeNotifier {
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
     final docs = await getApplicationDocumentsDirectory();
-    _libFile = File(
-        '${docs.path}${Platform.pathSeparator}library.json');
+    _libFile = File('${docs.path}${Platform.pathSeparator}library.json');
 
     themeMode = AppThemeMode.values[_prefs.getInt('themeMode') ?? 0];
     folderView = ViewMode.values[_prefs.getInt('folderView') ?? 1];
@@ -298,6 +364,7 @@ class AppStore extends ChangeNotifier {
     confirmRemove = _prefs.getBool('confirmRemove') ?? true;
     confirmPlaylistDelete = _prefs.getBool('confirmPlaylistDelete') ?? true;
     playDuringCalls = _prefs.getBool('playDuringCalls') ?? false;
+    pauseForOtherMedia = _prefs.getBool('pauseForOtherMedia') ?? true;
     lowerVolumeForOtherAudio =
         _prefs.getBool('lowerVolumeForOtherAudio') ?? false;
     surviveRecentsSwipe = _prefs.getBool('surviveRecentsSwipe') ?? false;
@@ -310,12 +377,16 @@ class AppStore extends ChangeNotifier {
     playlistSortAsc = _decodeBoolMap(_prefs.getString('playlistSortAsc'));
     manualOrders = _decodeOrders(_prefs.getString('manualOrders'));
     guideBannerDismissed = _prefs.getBool('guideBannerDismissed') ?? false;
-    hiddenFileNames = _prefs.getStringList('hiddenFileNames') ?? const [];
+    // Must stay growable: the reinstall restore appends hidden names, and a
+    // const [] fallback would throw "Cannot add to an unmodifiable list" and
+    // abort the boot before the UI can appear.
+    hiddenFileNames = _prefs.getStringList('hiddenFileNames') ?? <String>[];
     importedFolders = _decodeSourceFolders(_prefs.getString('importedFolders'));
     removedTracks = _decodeTrackMaps(_prefs.getString('removedTracks'));
+    reconnectPromptSeen = _prefs.getBool('reconnectPromptSeen') ?? false;
     lastTrackId = _prefs.getString('lastTrackId') ?? '';
     lastPositionMs = _prefs.getInt('lastPositionMs') ?? 0;
-    recentTrackIds = _prefs.getStringList('recentTrackIds') ?? const [];
+    recentTrackIds = _prefs.getStringList('recentTrackIds') ?? <String>[];
     // Upgrading from a build that only kept lastTrackId: seed the history with
     // it so Home is not empty until the next track change.
     if (recentTrackIds.isEmpty && lastTrackId.isNotEmpty) {
@@ -325,20 +396,26 @@ class AppStore extends ChangeNotifier {
         .map(int.tryParse)
         .whereType<int>()
         .toList();
-    recentSearches = _prefs.getStringList('recentSearches') ?? const [];
+    recentSearches = _prefs.getStringList('recentSearches') ?? <String>[];
 
     if (_libFile!.existsSync()) {
       try {
-        final data = jsonDecode(_libFile!.readAsStringSync())
-            as Map<String, dynamic>;
+        final data =
+            jsonDecode(_libFile!.readAsStringSync()) as Map<String, dynamic>;
         folders
           ..clear()
-          ..addAll((data['folders'] as List? ?? [])
-              .map((m) => Folder.fromMap(m as Map<String, dynamic>)));
+          ..addAll(
+            (data['folders'] as List? ?? []).map(
+              (m) => Folder.fromMap(m as Map<String, dynamic>),
+            ),
+          );
         tracks
           ..clear()
-          ..addAll((data['tracks'] as List? ?? [])
-              .map((m) => Track.fromMap(m as Map<String, dynamic>)));
+          ..addAll(
+            (data['tracks'] as List? ?? []).map(
+              (m) => Track.fromMap(m as Map<String, dynamic>),
+            ),
+          );
         if (importedFolders.isEmpty && data['importedFolders'] is List) {
           importedFolders = [
             for (final m in data['importedFolders'] as List)
@@ -351,7 +428,9 @@ class AppStore extends ChangeNotifier {
               if (m is Map) Map<String, dynamic>.from(m),
           ];
         }
-      } catch (_) {/* start empty rather than crash */}
+      } catch (_) {
+        /* start empty rather than crash */
+      }
     }
     notifyListeners();
   }
@@ -373,6 +452,7 @@ class AppStore extends ChangeNotifier {
     _prefs.setBool('confirmRemove', confirmRemove);
     _prefs.setBool('confirmPlaylistDelete', confirmPlaylistDelete);
     _prefs.setBool('playDuringCalls', playDuringCalls);
+    _prefs.setBool('pauseForOtherMedia', pauseForOtherMedia);
     _prefs.setBool('lowerVolumeForOtherAudio', lowerVolumeForOtherAudio);
     _prefs.setBool('surviveRecentsSwipe', surviveRecentsSwipe);
     _prefs.setInt('sortBy', sortBy.index);
@@ -383,23 +463,29 @@ class AppStore extends ChangeNotifier {
     _prefs.setStringList('recentSearches', recentSearches);
     _prefs.setBool('guideBannerDismissed', guideBannerDismissed);
     _prefs.setStringList('hiddenFileNames', hiddenFileNames);
+    _prefs.setBool('reconnectPromptSeen', reconnectPromptSeen);
     _prefs.setString(
-        'importedFolders', jsonEncode(importedFolders.map((f) => f.toMap()).toList()));
+      'importedFolders',
+      jsonEncode(importedFolders.map((f) => f.toMap()).toList()),
+    );
     _prefs.setString('removedTracks', jsonEncode(removedTracks));
     _prefs.setString('lastTrackId', lastTrackId);
     _prefs.setInt('lastPositionMs', lastPositionMs);
     _prefs.setStringList('recentTrackIds', recentTrackIds);
-    _prefs.setStringList(
-        'loopHistory', [for (final n in loopHistory) '$n']);
+    _prefs.setStringList('loopHistory', [for (final n in loopHistory) '$n']);
     try {
       await _libFile!.writeAsString(jsonEncode(data), flush: true);
-    } catch (_) {/* preview: ignore write errors */}
+    } catch (_) {
+      /* preview: ignore write errors */
+    }
     // Mirror into the audios folder so a reinstall can restore playlists.
     final hook = onLibrarySaved;
     if (hook != null) {
       try {
         await hook();
-      } catch (_) {/* the folder may be unlinked or read-only */}
+      } catch (_) {
+        /* the folder may be unlinked or read-only */
+      }
     }
   }
 
@@ -464,7 +550,8 @@ class AppStore extends ChangeNotifier {
       if (decoded is! List) return [];
       return [
         for (final entry in decoded)
-          if (entry is Map) SourceFolder.fromMap(Map<String, dynamic>.from(entry)),
+          if (entry is Map)
+            SourceFolder.fromMap(Map<String, dynamic>.from(entry)),
       ];
     } catch (_) {
       return [];
@@ -487,10 +574,13 @@ class AppStore extends ChangeNotifier {
 
   // ---- mutations ----
   void addFolder(String name, String emoji) {
-    folders.add(Folder(
+    folders.add(
+      Folder(
         id: 'f${DateTime.now().millisecondsSinceEpoch}',
         name: name,
-        emoji: emoji.isEmpty ? '📁' : emoji));
+        emoji: emoji.isEmpty ? '📁' : emoji,
+      ),
+    );
     _persist();
   }
 
@@ -531,8 +621,10 @@ class AppStore extends ChangeNotifier {
     if (t.fileName.isNotEmpty) {
       hiddenFileNames.removeWhere((n) => n == t.fileName);
       removedTracks.removeWhere(
-          (m) => (m['fileName']?.toString() ?? '').toLowerCase() ==
-              t.fileName.toLowerCase());
+        (m) =>
+            (m['fileName']?.toString() ?? '').toLowerCase() ==
+            t.fileName.toLowerCase(),
+      );
     }
     tracks.add(t);
     _persist();
@@ -542,15 +634,16 @@ class AppStore extends ChangeNotifier {
   /// the old index no longer exists.
   void insertTrack(Track t, int index) {
     // A folder scan may have re-added the same file while the undo bar was up.
-    if (t.fileName.isNotEmpty &&
-        tracks.any((x) => x.fileName == t.fileName)) {
+    if (t.fileName.isNotEmpty && tracks.any((x) => x.fileName == t.fileName)) {
       return;
     }
     if (t.fileName.isNotEmpty) {
       hiddenFileNames.removeWhere((n) => n == t.fileName);
       removedTracks.removeWhere(
-          (m) => (m['fileName']?.toString() ?? '').toLowerCase() ==
-              t.fileName.toLowerCase());
+        (m) =>
+            (m['fileName']?.toString() ?? '').toLowerCase() ==
+            t.fileName.toLowerCase(),
+      );
     }
     final at = index.clamp(0, tracks.length);
     tracks.insert(at, t);
@@ -567,9 +660,11 @@ class AppStore extends ChangeNotifier {
       hiddenFileNames.add(t.fileName);
     }
     if (t.fileName.isNotEmpty &&
-        !removedTracks.any((m) =>
-            (m['fileName']?.toString() ?? '').toLowerCase() ==
-            t.fileName.toLowerCase())) {
+        !removedTracks.any(
+          (m) =>
+              (m['fileName']?.toString() ?? '').toLowerCase() ==
+              t.fileName.toLowerCase(),
+        )) {
       removedTracks.add(t.toMap());
     }
     removeTrack(id);
@@ -581,12 +676,28 @@ class AppStore extends ChangeNotifier {
     final key = fileName.toLowerCase();
     hiddenFileNames.removeWhere((n) => n.toLowerCase() == key);
     removedTracks.removeWhere(
-        (m) => (m['fileName']?.toString() ?? '').toLowerCase() == key);
+      (m) => (m['fileName']?.toString() ?? '').toLowerCase() == key,
+    );
   }
 
   void addImportedFolder(String uri, String name) {
-    if (uri.isEmpty) return;
-    if (importedFolders.any((f) => f.uri == uri)) return;
+    if (uri.isEmpty || !isUsableTreeUri(uri)) return;
+    final i = importedFolders.indexWhere((f) => f.uri == uri);
+    if (i >= 0) {
+      // Older records only kept a generic label. A real folder name from the
+      // picker replaces it, so the reconnect list never says "Imported files".
+      final current = importedFolders[i];
+      final clean = name.trim();
+      if (clean.isNotEmpty &&
+          clean != current.name &&
+          (current.name.trim().isEmpty ||
+              current.name == 'Imported files' ||
+              current.name == 'Folder')) {
+        current.name = clean;
+        _persist();
+      }
+      return;
+    }
     importedFolders.add(SourceFolder(uri: uri, name: name));
     _persist();
   }
@@ -704,11 +815,16 @@ class AppStore extends ChangeNotifier {
   void setConfirmPlaylistDelete(bool v) =>
       _mutateSetting(() => confirmPlaylistDelete = v);
   void setPlayDuringCalls(bool v) => _mutateSetting(() => playDuringCalls = v);
+  void setPauseForOtherMedia(bool v) =>
+      _mutateSetting(() => pauseForOtherMedia = v);
   void setLowerVolumeForOtherAudio(bool v) =>
       _mutateSetting(() => lowerVolumeForOtherAudio = v);
-  void setSurviveRecentsSwipe(bool v) => _mutateSetting(() => surviveRecentsSwipe = v);
+  void setSurviveRecentsSwipe(bool v) =>
+      _mutateSetting(() => surviveRecentsSwipe = v);
   void setSleepTimerOn(bool v) => _mutateSetting(() => sleepTimerOn = v);
-  void setSleepTimerMinutes(int v) => _mutateSetting(() => sleepTimerMinutes = v.clamp(1, 999));
+  void setSleepTimerMinutes(int v) =>
+      _mutateSetting(() => sleepTimerMinutes = v.clamp(1, 999));
+
   /// Picks a sort for the current view. All audios keeps its own date/name
   /// choice; a playlist remembers the choice for that playlist only.
   void setSortBy(SortBy s) {
@@ -726,7 +842,9 @@ class AppStore extends ChangeNotifier {
         // the snapshot covers every track in it. Picking Manual again
         // restores, never re-seeds, the saved order.
         manualOrders.putIfAbsent(
-            id, () => [for (final t in _folderTracksInSort(id)) t.id]);
+          id,
+          () => [for (final t in _folderTracksInSort(id)) t.id],
+        );
       }
       playlistSortBy[id] = s.index;
     });
@@ -811,8 +929,7 @@ class AppStore extends ChangeNotifier {
     while (loopHistory.length > maxLoopHistory) {
       loopHistory.removeAt(0);
     }
-    _prefs.setStringList(
-        'loopHistory', [for (final n in loopHistory) '$n']);
+    _prefs.setStringList('loopHistory', [for (final n in loopHistory) '$n']);
   }
 
   /// One of the user's recent custom-range counts, or null when Smart has no
@@ -867,8 +984,7 @@ class AppStore extends ChangeNotifier {
   void addRecentSearch(String q) {
     final term = q.trim();
     if (term.length < 2) return;
-    recentSearches.removeWhere(
-        (e) => e.toLowerCase() == term.toLowerCase());
+    recentSearches.removeWhere((e) => e.toLowerCase() == term.toLowerCase());
     recentSearches.insert(0, term);
     while (recentSearches.length > maxRecentSearches) {
       recentSearches.removeLast();
@@ -975,14 +1091,10 @@ class AppStore extends ChangeNotifier {
     final list = _baseVisible();
     final by = activeSortBy;
     final asc = activeSortAsc;
-    final order = {
-      for (var i = 0; i < list.length; i++) list[i].id: i,
-    };
+    final order = {for (var i = 0; i < list.length; i++) list[i].id: i};
     if (by == SortBy.manual) {
       final saved = manualOrders[selectedFolderId] ?? const <String>[];
-      final rank = {
-        for (var i = 0; i < saved.length; i++) saved[i]: i,
-      };
+      final rank = {for (var i = 0; i < saved.length; i++) saved[i]: i};
       list.sort((a, b) {
         final ra = rank[a.id], rb = rank[b.id];
         if (ra != null && rb != null) return ra.compareTo(rb);
@@ -1032,8 +1144,10 @@ class AppStore extends ChangeNotifier {
     if (folderId == null || activeSortBy != SortBy.manual) return;
     final visible = visibleTracksSorted;
     if (oldIndex < 0 || oldIndex >= visible.length) return;
-    newIndex =
-        (newIndex > oldIndex ? newIndex - 1 : newIndex).clamp(0, visible.length);
+    newIndex = (newIndex > oldIndex ? newIndex - 1 : newIndex).clamp(
+      0,
+      visible.length,
+    );
     final moved = visible.removeAt(oldIndex);
     visible.insert(newIndex, moved);
 
@@ -1049,18 +1163,18 @@ class AppStore extends ChangeNotifier {
   /// Drag-reorder of the folders strip/grid/list (manual at all times).
   void reorderFolders(int oldIndex, int newIndex) {
     if (oldIndex < 0 || oldIndex >= folders.length) return;
-    newIndex =
-        (newIndex > oldIndex ? newIndex - 1 : newIndex).clamp(0, folders.length);
+    newIndex = (newIndex > oldIndex ? newIndex - 1 : newIndex).clamp(
+      0,
+      folders.length,
+    );
     final f = folders.removeAt(oldIndex);
     folders.insert(newIndex, f);
     _persist();
   }
 
-  Folder? folderById(String id) =>
-      folders.where((f) => f.id == id).firstOrNull;
+  Folder? folderById(String id) => folders.where((f) => f.id == id).firstOrNull;
 
-  Track? trackById(String id) =>
-      tracks.where((t) => t.id == id).firstOrNull;
+  Track? trackById(String id) => tracks.where((t) => t.id == id).firstOrNull;
 
   /// Existing track saved from the same link, ignoring tracking parameters.
   Track? trackBySourceUrl(String url) {
@@ -1119,6 +1233,7 @@ int randomLoopCount([int? min, int? max]) {
 /// The fallback wrapper around Cobalt, hosted on Vercel free plan.
 /// Fill in your deployed domain; used by the extraction-failure sheet.
 const fallbackWebsiteUrl = 'https://YOUR-VERCEL-DOMAIN.vercel.app/reel?url=';
+
 /// building it needs external storage grants we only get with a real pick
 /// or MediaStore write; the flag plus string is still persisted now.
 const defaultSaveFolderName = 'ReelTune Audios';

@@ -17,6 +17,7 @@ import 'library_sync.dart';
 import 'models.dart';
 import 'notification_service.dart';
 import 'player.dart';
+import 'platform_ui.dart';
 import 'promo.dart';
 import 'settings_screen.dart';
 import 'sheets.dart';
@@ -76,14 +77,17 @@ class _ReelTuneAppState extends State<ReelTuneApp> {
           // slides back in. Keep the larger of the two as the safe inset.
           builder: (context, child) {
             final mq = MediaQuery.of(context);
+            // While the keyboard is up, `padding.bottom` is intentionally 0
+            // (the IME already covers that space). Raising it here would add
+            // a dead gap between the fields and the keyboard, so only pin the
+            // nav-bar inset when no keyboard is showing.
+            if (mq.viewInsets.bottom > 0) return child!;
             final bottom = mq.padding.bottom > mq.viewPadding.bottom
                 ? mq.padding.bottom
                 : mq.viewPadding.bottom;
             if (bottom == mq.padding.bottom) return child!;
             return MediaQuery(
-              data: mq.copyWith(
-                padding: mq.padding.copyWith(bottom: bottom),
-              ),
+              data: mq.copyWith(padding: mq.padding.copyWith(bottom: bottom)),
               child: child!,
             );
           },
@@ -94,8 +98,7 @@ class _ReelTuneAppState extends State<ReelTuneApp> {
   }
 
   ThemeData _theme(Brightness b) {
-    final base =
-        ColorScheme.fromSeed(seedColor: kNeonBlue, brightness: b);
+    final base = ColorScheme.fromSeed(seedColor: kNeonBlue, brightness: b);
     final scheme = b == Brightness.dark
         ? base.copyWith(
             primary: kNeonBlue,
@@ -128,8 +131,7 @@ class RootScreen extends StatefulWidget {
   State<RootScreen> createState() => _RootScreenState();
 }
 
-class _RootScreenState extends State<RootScreen>
-    with WidgetsBindingObserver {
+class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
   bool ready = false;
   int _selectedIndex = 0;
   bool _relinkPromptShown = false;
@@ -163,19 +165,29 @@ class _RootScreenState extends State<RootScreen>
       // Legal gate first: the Privacy Policy / Terms agreement is required
       // before anything imports or plays. On a reinstall the durable record in
       // Download/ReelTunes/consent.json is found and the user confirms again.
-      await ConsentService.I.load();
-      if (!mounted) return;
-      if (ConsentService.I.needsAgreement) {
-        await showConsentDialog(context);
+      try {
+        await ConsentService.I.load();
         if (!mounted) return;
+        if (ConsentService.I.needsAgreement) {
+          await showConsentDialog(context);
+          if (!mounted) return;
+        }
+        // Load the audios folder grant, restore a mirror after a reinstall and
+        // pick up anything dropped in with a file manager. A bad mirror or a
+        // failing platform call must never leave the app on the splash, so the
+        // whole recovery step is contained.
+        await LibrarySync.init();
+      } catch (e, s) {
+        reportError('startup recovery failed', e, s);
       }
-      // Load the audios folder grant, restore a mirror after a reinstall and
-      // pick up anything dropped in with a file manager.
-      await LibrarySync.init();
       // Configure RevenueCat before ads start loading, so ad events are
       // reported to RevenueCat Charts. Ads load in the background and never
       // block the splash.
-      await Billing.I.init();
+      try {
+        await Billing.I.init();
+      } catch (e, s) {
+        reportError('billing init failed', e, s);
+      }
       // AdMob + UMP consent warm up in the background: the free-tier banner
       // waits for `Ads.I.ready`, so the splash never blocks on the ad SDK.
       unawaited(Ads.I.init());
@@ -228,9 +240,10 @@ class _RootScreenState extends State<RootScreen>
       builder: (dialogCtx) => AlertDialog(
         title: const Text('Reconnect your audios folder'),
         content: const Text(
-            'Android reset access to your ReelTunes folder. Your audios are '
-            'still on your phone — reconnect the same folder to play them '
-            'again.\n\nYour playlists and settings are saved.'),
+          'Android reset access to your ReelTunes folder. Your audios are '
+          'still on your phone — reconnect the same folder to play them '
+          'again.\n\nYour playlists and settings are saved.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogCtx, false),
@@ -276,16 +289,23 @@ class _RootScreenState extends State<RootScreen>
 
   /// Reinstall recovery, in order: reconnect imported folders (skippable, one
   /// dialog each), then offer to bring back audios the user had removed. Both
-  /// are no-ops on a normal launch.
+  /// are no-ops on a normal launch. The reconnect sheet is asked at most once
+  /// per install; after a skip it lives in Settings → Storage.
   Future<void> _recoverAfterReinstall() async {
     if (!mounted) return;
     await LibrarySync.checkSourceFolders();
     if (!mounted) return;
-    if (AppStore.I.lostSourceFolders.isNotEmpty) {
+    final hadLost = AppStore.I.lostSourceFolders.isNotEmpty;
+    if (hadLost && !AppStore.I.reconnectPromptSeen) {
       await reconnectLostFolders(context, checkFirst: false);
+      if (mounted) AppStore.I.markReconnectPromptSeen();
     }
     if (!mounted) return;
-    await promptRestoreRemoved(context);
+    // When folders were lost, reconnecting (or Settings later) asks the
+    // removed-audios question. Only ask it here when there is nothing to
+    // reconnect, so the user is never asked to restore files that cannot be
+    // reached yet.
+    if (!hadLost) await promptRestoreRemoved(context);
   }
 
   /// Shows the trial-ending sheet when one is due and marks it as seen.
@@ -355,57 +375,69 @@ class _RootScreenState extends State<RootScreen>
       SearchScreen(active: _selectedIndex == 2),
       const SettingsScreen(),
     ];
-    return Scaffold(
-      backgroundColor: scheme.surface,
-      // The mesh background lives behind every tab; each tab's own Scaffold is
-      // transparent so the art shows through instead of a dead black field.
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          const _AppBackground(),
-          IndexedStack(index: _selectedIndex, children: screens),
-        ],
-      ),
-      // Sticky ad slot + always-mounted mini player stay above the nav bar on
-      // every tab, so the free-tier banner has a fixed anchor and playback
-      // controls are one tap away from anywhere.
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const AdBanner(),
-          const MiniBar(),
-          BottomNavigationBar(
-            currentIndex: _selectedIndex,
-            onTap: (i) => setState(() => _selectedIndex = i),
-            type: BottomNavigationBarType.fixed,
-            selectedItemColor: kNeonBlue,
-            unselectedItemColor: scheme.onSurfaceVariant,
-            backgroundColor: scheme.surface,
-            elevation: 0,
-            items: const [
-              BottomNavigationBarItem(
-                icon: Icon(Icons.home_outlined),
-                activeIcon: Icon(Icons.home),
-                label: 'Home',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.library_music_outlined),
-                activeIcon: Icon(Icons.library_music),
-                label: 'Library',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.search),
-                activeIcon: Icon(Icons.search),
-                label: 'Search',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.settings_outlined),
-                activeIcon: Icon(Icons.settings),
-                label: 'Settings',
-              ),
-            ],
-          ),
-        ],
+    return PopScope(
+      // Back on the root screen must behave like Android's Home button: the
+      // task goes to the background and playback keeps running. Finishing the
+      // activity here killed the process (and the notification) instantly.
+      // Pushed routes (player page, sheets) still pop normally on their own.
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        PlatformUi.moveTaskToBack();
+      },
+      child: Scaffold(
+        backgroundColor: scheme.surface,
+        // The mesh background lives behind every tab; each tab's own Scaffold
+        // is transparent so the art shows through instead of a dead black
+        // field.
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            const _AppBackground(),
+            IndexedStack(index: _selectedIndex, children: screens),
+          ],
+        ),
+        // Sticky ad slot + always-mounted mini player stay above the nav bar on
+        // every tab, so the free-tier banner has a fixed anchor and playback
+        // controls are one tap away from anywhere.
+        bottomNavigationBar: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const AdBanner(),
+            const MiniBar(),
+            BottomNavigationBar(
+              currentIndex: _selectedIndex,
+              onTap: (i) => setState(() => _selectedIndex = i),
+              type: BottomNavigationBarType.fixed,
+              selectedItemColor: kNeonBlue,
+              unselectedItemColor: scheme.onSurfaceVariant,
+              backgroundColor: scheme.surface,
+              elevation: 0,
+              items: const [
+                BottomNavigationBarItem(
+                  icon: Icon(Icons.home_outlined),
+                  activeIcon: Icon(Icons.home),
+                  label: 'Home',
+                ),
+                BottomNavigationBarItem(
+                  icon: Icon(Icons.library_music_outlined),
+                  activeIcon: Icon(Icons.library_music),
+                  label: 'Library',
+                ),
+                BottomNavigationBarItem(
+                  icon: Icon(Icons.search),
+                  activeIcon: Icon(Icons.search),
+                  label: 'Search',
+                ),
+                BottomNavigationBarItem(
+                  icon: Icon(Icons.settings_outlined),
+                  activeIcon: Icon(Icons.settings),
+                  label: 'Settings',
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -434,7 +466,8 @@ class _RootScreenState extends State<RootScreen>
   void _handleShareIntent(ri.Intent? intent) {
     final i = intent;
     if (i == null) return;
-    final text = i.extra?['android.intent.extra.TEXT']?.toString() ?? i.data ?? '';
+    final text =
+        i.extra?['android.intent.extra.TEXT']?.toString() ?? i.data ?? '';
     final match = RegExp(r'https?://\S+').firstMatch(text)?.group(0);
     if (match == null) return;
     // The same intent can be reported by both the initial-intent read and the
@@ -544,15 +577,15 @@ class _SearchScreenState extends State<SearchScreen> {
 
     final folders = q.isEmpty
         ? <Folder>[]
-        : store.folders
-            .where((f) => f.name.toLowerCase().contains(q))
-            .toList();
+        : store.folders.where((f) => f.name.toLowerCase().contains(q)).toList();
     final tracks = q.isEmpty
         ? <Track>[]
         : store.tracks
-            .where((t) =>
-                t.title.toLowerCase().contains(q) ||
-                t.source.toLowerCase().contains(q))
+            .where(
+              (t) =>
+                  t.title.toLowerCase().contains(q) ||
+                  t.source.toLowerCase().contains(q),
+            )
             .toList();
 
     return Scaffold(
@@ -562,8 +595,10 @@ class _SearchScreenState extends State<SearchScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         titleSpacing: 20,
-        title: const Text('Search',
-            style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700)),
+        title: const Text(
+          'Search',
+          style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700),
+        ),
       ),
       body: Column(
         children: [
@@ -592,15 +627,23 @@ class _SearchScreenState extends State<SearchScreen> {
                 onSubmitted: _commit,
                 decoration: InputDecoration(
                   hintText: 'Search audios and playlists',
-                  hintStyle:
-                      TextStyle(color: scheme.onSurfaceVariant, fontSize: 14),
-                  prefixIcon: Icon(Icons.search,
-                      color: scheme.onSurfaceVariant, size: 20),
+                  hintStyle: TextStyle(
+                    color: scheme.onSurfaceVariant,
+                    fontSize: 14,
+                  ),
+                  prefixIcon: Icon(
+                    Icons.search,
+                    color: scheme.onSurfaceVariant,
+                    size: 20,
+                  ),
                   suffixIcon: _q.isEmpty
                       ? null
                       : IconButton(
-                          icon: Icon(Icons.clear,
-                              color: scheme.onSurfaceVariant, size: 20),
+                          icon: Icon(
+                            Icons.clear,
+                            color: scheme.onSurfaceVariant,
+                            size: 20,
+                          ),
                           onPressed: () {
                             _ctrl.clear();
                             setState(() => _q = '');
@@ -608,8 +651,10 @@ class _SearchScreenState extends State<SearchScreen> {
                           },
                         ),
                   border: InputBorder.none,
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
                 ),
               ),
             ),
@@ -633,14 +678,15 @@ class _SearchScreenState extends State<SearchScreen> {
                                     borderRadius: BorderRadius.circular(8),
                                     color: scheme.surfaceContainerHighest,
                                   ),
-                                  child: Icon(Icons.queue_music,
-                                      color: scheme.onSurfaceVariant),
+                                  child: Icon(
+                                    Icons.queue_music,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
                                 ),
                                 title: Text(f.name),
                                 subtitle: Text(
                                   '${store.tracks.where((t) => t.folderIds.contains(f.id)).length} audios',
-                                  style:
-                                      Theme.of(context).textTheme.bodySmall,
+                                  style: Theme.of(context).textTheme.bodySmall,
                                 ),
                                 onTap: () {
                                   _commit(_q);
@@ -658,8 +704,11 @@ class _SearchScreenState extends State<SearchScreen> {
                                 track: t,
                                 all: tracks,
                                 heroTag: 'search-${t.id}',
-                                onPlay: () => RtPlayer.I.play(t,
-                                    context: tracks, playingFrom: 'Search'),
+                                onPlay: () => RtPlayer.I.play(
+                                  t,
+                                  context: tracks,
+                                  playingFrom: 'Search',
+                                ),
                                 onTap: () {
                                   _commit(_q);
                                   openPlayerPage(
@@ -681,10 +730,13 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Widget _sectionLabel(BuildContext context, String text) => Padding(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
-        child: Text(text,
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+        child: Text(
+          text,
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w700)),
+                fontWeight: FontWeight.w700,
+              ),
+        ),
       );
 
   Widget _emptyHint(ColorScheme scheme, bool noMusic) {
@@ -715,17 +767,21 @@ class _SearchScreenState extends State<SearchScreen> {
           Row(
             children: [
               Expanded(
-                child: Text('Recent searches',
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: scheme.onSurfaceVariant)),
+                child: Text(
+                  'Recent searches',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
               ),
               TextButton(
                 onPressed: AppStore.I.clearRecentSearches,
                 style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8)),
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
                 child: const Text('Clear', style: TextStyle(fontSize: 12)),
               ),
             ],
@@ -737,22 +793,30 @@ class _SearchScreenState extends State<SearchScreen> {
             children: [
               for (final term in recent)
                 ActionChip(
-                  label: Text(term,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12)),
-                  avatar: Icon(Icons.history,
-                      size: 15, color: scheme.onSurfaceVariant),
+                  label: Text(
+                    term,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  avatar: Icon(
+                    Icons.history,
+                    size: 15,
+                    color: scheme.onSurfaceVariant,
+                  ),
                   onPressed: () => _use(term),
                 ),
             ],
           ),
           const SizedBox(height: 22),
         ],
-        Text('Type a name to search your audios and playlists.',
-            style: TextStyle(
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.85),
-                fontSize: 13)),
+        Text(
+          'Type a name to search your audios and playlists.',
+          style: TextStyle(
+            color: scheme.onSurfaceVariant.withValues(alpha: 0.85),
+            fontSize: 13,
+          ),
+        ),
       ],
     );
   }
@@ -760,9 +824,11 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget _noResults(ColorScheme scheme, String q) => Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
-          child: Text('No matches for "$q".',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 14)),
+          child: Text(
+            'No matches for "$q".',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 14),
+          ),
         ),
       );
 }
@@ -796,10 +862,7 @@ class _AppBackground extends StatelessWidget {
                       Color(0xA6070A12), // 65% through the lists
                       Color(0xCC070A12), // 80% at the nav bar
                     ]
-                  : const [
-                      Color(0xB8F7FAFF),
-                      Color(0xE6F7FAFF),
-                    ],
+                  : const [Color(0xB8F7FAFF), Color(0xE6F7FAFF)],
               stops: dark ? const [0.0, 0.45, 1.0] : null,
             ),
           ),
@@ -817,15 +880,19 @@ class _SplashScreen extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       body: Center(
-        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          const CoinLoader(),
-          const SizedBox(height: 20),
-          Text('warming up your library…',
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant)),
-        ]),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const CoinLoader(),
+            const SizedBox(height: 20),
+            Text(
+              'warming up your library…',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -840,10 +907,14 @@ class CoinLoader extends StatefulWidget {
 
 class _CoinLoaderState extends State<CoinLoader>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1400))..repeat();
-  late final Animation<double> _flip =
-      CurvedAnimation(parent: _c, curve: Curves.easeInOutSine);
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  )..repeat();
+  late final Animation<double> _flip = CurvedAnimation(
+    parent: _c,
+    curve: Curves.easeInOutSine,
+  );
 
   @override
   void dispose() {
@@ -885,7 +956,11 @@ class _CoinLoaderState extends State<CoinLoader>
               alignment: Alignment.center,
               child: Opacity(
                 opacity: scaleX < 0.25 ? 0.4 : 1.0,
-                child: Icon(Icons.music_note_rounded, color: scheme.onPrimary, size: 38),
+                child: Icon(
+                  Icons.music_note_rounded,
+                  color: scheme.onPrimary,
+                  size: 38,
+                ),
               ),
             ),
           ),
@@ -924,35 +999,37 @@ class _FirstRunSheetState extends State<FirstRunSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Where should your audios live?',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleLarge
-                    ?.copyWith(fontWeight: FontWeight.w600)),
+            Text(
+              'Where should your audios live?',
+              style: Theme.of(
+                context,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+            ),
             const SizedBox(height: 10),
             Text(
               'Pick the folder once. Everything you save goes there, and any '
               'audio you drop in with a file manager shows up here too. Your '
               'files and playlists stay on the phone even if you uninstall.',
-              style: Theme.of(context)
-                  .textTheme
-                  .bodyMedium
-                  ?.copyWith(color: scheme.onSurfaceVariant),
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 8),
-            Row(children: [
-              Icon(Icons.folder_outlined, size: 18, color: scheme.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
+            Row(
+              children: [
+                Icon(Icons.folder_outlined, size: 18, color: scheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
                     'The folder is fixed once you pick it — change it later in '
                     'Settings.',
-                    style: Theme.of(context)
-                        .textTheme
-                        .bodySmall
-                        ?.copyWith(color: scheme.onSurfaceVariant)),
-              ),
-            ]),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 20),
             FilledButton.icon(
               onPressed: busy ? null : () => _choose(preferDefault: true),
@@ -960,7 +1037,8 @@ class _FirstRunSheetState extends State<FirstRunSheet> {
                   ? const SizedBox(
                       width: 18,
                       height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2))
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
                   : const Icon(Icons.folder_special_outlined),
               label: Text(busy ? 'Opening…' : 'Use default folder'),
             ),
@@ -968,10 +1046,9 @@ class _FirstRunSheetState extends State<FirstRunSheet> {
             Text(
               'Downloads/$defaultSaveFolderName',
               textAlign: TextAlign.center,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 10),
             OutlinedButton.icon(

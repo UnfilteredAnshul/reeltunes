@@ -15,6 +15,7 @@ import 'library.dart';
 import 'library_sync.dart';
 import 'link_rules.dart';
 import 'models.dart';
+import 'now_playing_disc.dart';
 import 'player.dart';
 import 'top_toast.dart';
 import 'ads.dart';
@@ -36,6 +37,7 @@ enum _ExtractionState { idle, running, done }
 class _AddReelSheetState extends State<AddReelSheet> {
   final urlCtrl = TextEditingController();
   final nameCtrl = TextEditingController();
+
   /// Multi-select folder membership; empty set = track lives in "All".
   /// Choosing a category here is optional by design.
   final pickedFolders = <String>{};
@@ -52,20 +54,24 @@ class _AddReelSheetState extends State<AddReelSheet> {
 
   @override
   Widget build(BuildContext context) {
-    // Keep the form above the keyboard + reactive to store (folder list).
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: ListenableBuilder(
-        listenable: AppStore.I,
-        builder: (context, _) => Container(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _heading(context),
-              _body(context),
-            ],
+    // Keep the form above the keyboard + navigation bar, and reactive to the
+    // store (folder list). The SafeArea is what stops the last action from
+    // sitting behind the Android navigation bar.
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: ListenableBuilder(
+          listenable: AppStore.I,
+          builder: (context, _) => Container(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [_heading(context), _body(context)],
+            ),
           ),
         ),
       ),
@@ -73,11 +79,12 @@ class _AddReelSheetState extends State<AddReelSheet> {
   }
 
   Widget _heading(BuildContext context) {
-    return Text('Add a reel',
-        style: Theme.of(context)
-            .textTheme
-            .titleLarge
-            ?.copyWith(fontWeight: FontWeight.w600));
+    return Text(
+      'Add a reel',
+      style: Theme.of(
+        context,
+      ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+    );
   }
 
   Widget _body(BuildContext context) {
@@ -85,20 +92,29 @@ class _AddReelSheetState extends State<AddReelSheet> {
     if (working) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 24),
-        child: Column(children: [
-          const Center(child: CircularProgressIndicator()),
-          const SizedBox(height: 12),
-          Text(status, textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall),
-        ]),
+        child: Column(
+          children: [
+            const Center(child: CircularProgressIndicator()),
+            const SizedBox(height: 12),
+            Text(
+              status,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
       );
     }
     if (state == _ExtractionState.done) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 24),
         child: Center(
-            child: Icon(Icons.check_circle_outline, size: 44,
-                color: Color(0xFF0A8F5B))),
+          child: Icon(
+            Icons.check_circle_outline,
+            size: 44,
+            color: Color(0xFF0A8F5B),
+          ),
+        ),
       );
     }
     return Column(
@@ -126,35 +142,42 @@ class _AddReelSheetState extends State<AddReelSheet> {
           ),
         ),
         const SizedBox(height: 12),
-        Text('Add to playlists (optional. None = shows in All)',
-            style: Theme.of(context).textTheme.bodySmall),
+        Text(
+          'Add to playlists (optional. None = shows in All)',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
         const SizedBox(height: 4),
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 176),
-          child: ListView(shrinkWrap: true, children: [
-            if (AppStore.I.folders.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8),
-                child: Text('No playlists yet. Create one below.'),
-              ),
-            for (final f in AppStore.I.folders)
-              CheckboxListTile(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              if (AppStore.I.folders.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text('No playlists yet. Create one below.'),
+                ),
+              for (final f in AppStore.I.folders)
+                CheckboxListTile(
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  value: pickedFolders.contains(f.id),
+                  onChanged: (v) => setState(
+                    () => v == true
+                        ? pickedFolders.add(f.id)
+                        : pickedFolders.remove(f.id),
+                  ),
+                  title: Text(f.name),
+                ),
+              ListTile(
                 dense: true,
                 visualDensity: VisualDensity.compact,
-                value: pickedFolders.contains(f.id),
-                onChanged: (v) => setState(() => v == true
-                    ? pickedFolders.add(f.id)
-                    : pickedFolders.remove(f.id)),
-                title: Text(f.name),
+                leading: const Icon(Icons.create_new_folder_outlined),
+                title: const Text('New playlist'),
+                onTap: () => showFolderCreate(context),
               ),
-            ListTile(
-              dense: true,
-              visualDensity: VisualDensity.compact,
-              leading: const Icon(Icons.create_new_folder_outlined),
-              title: const Text('New playlist'),
-              onTap: () => showFolderCreate(context),
-            ),
-          ]),
+            ],
+          ),
         ),
         const SizedBox(height: 4),
         TextButton.icon(
@@ -177,41 +200,54 @@ class _AddReelSheetState extends State<AddReelSheet> {
     final add = await showModalBottomSheet<bool>(
       context: context,
       showDragHandle: true,
-      builder: (sheetCtx) => Padding(
-        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(children: [
-              Icon(Icons.copy_all_outlined,
-                  color: Theme.of(sheetCtx).colorScheme.primary),
-              const SizedBox(width: 10),
-              const Expanded(
-                child: Text('Already in your library',
-                    style:
-                        TextStyle(fontWeight: FontWeight.w600, fontSize: 18)),
+      builder: (sheetCtx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.copy_all_outlined,
+                    color: Theme.of(sheetCtx).colorScheme.primary,
+                  ),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'Already in your library',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 18,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ]),
-            const SizedBox(height: 8),
-            Text(
-              'This link is already saved as "${existing.title}". Add a second '
-              'copy, or skip it?',
-              style: Theme.of(sheetCtx).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 16),
-            Row(children: [
-              TextButton(
-                onPressed: () => Navigator.pop(sheetCtx, false),
-                child: const Text('Skip'),
+              const SizedBox(height: 8),
+              Text(
+                'This link is already saved as "${existing.title}". Add a second '
+                'copy, or skip it?',
+                style: Theme.of(sheetCtx).textTheme.bodySmall,
               ),
-              const Spacer(),
-              FilledButton(
-                onPressed: () => Navigator.pop(sheetCtx, true),
-                child: const Text('Add anyway'),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(sheetCtx, false),
+                    child: const Text('Skip'),
+                  ),
+                  const Spacer(),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(sheetCtx, true),
+                    child: const Text('Add anyway'),
+                  ),
+                ],
               ),
-            ]),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -239,8 +275,10 @@ class _AddReelSheetState extends State<AddReelSheet> {
     // Check the cap before the engine runs: never download a file the library
     // is not allowed to list.
     if (Entitlements.I.importBlockReason(AppStore.I.tracks.length) != null) {
-      showPaywallSheet(context,
-          reason: 'Free tier holds ${Entitlements.I.maxTracks} audios');
+      showPaywallSheet(
+        context,
+        reason: 'Free tier holds ${Entitlements.I.maxTracks} audios',
+      );
       return;
     }
 
@@ -250,8 +288,10 @@ class _AddReelSheetState extends State<AddReelSheet> {
       final earned = await Ads.I.showDownloadAd();
       if (!mounted) return;
       if (!earned) {
-        showTopToast(context,
-            'Ad didn\'t load — proceeding with the download anyway.');
+        showTopToast(
+          context,
+          'Ad didn\'t load — proceeding with the download anyway.',
+        );
       }
     }
 
@@ -260,23 +300,27 @@ class _AddReelSheetState extends State<AddReelSheet> {
       status = 'Preparing engine…';
     });
 
-    final title =
-        nameCtrl.text.trim().isNotEmpty ? nameCtrl.text.trim() : null;
+    final title = nameCtrl.text.trim().isNotEmpty ? nameCtrl.text.trim() : null;
 
     try {
-      final t = await Extractor.extractAndAdd(AppStore.I, url,
-          title: title,
-          folderIds: pickedFolders.toList(),
-          onStatus: (s) => setState(() => status = s));
+      final t = await Extractor.extractAndAdd(
+        AppStore.I,
+        url,
+        title: title,
+        folderIds: pickedFolders.toList(),
+        onStatus: (s) => setState(() => status = s),
+      );
       if (!mounted) return;
       setState(() => state = _ExtractionState.done);
       await Future<void>.delayed(const Duration(milliseconds: 900));
       if (mounted) Navigator.pop(context);
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Saved "${t.title}" to library'),
-          behavior: SnackBarBehavior.floating,
-        ));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Saved "${t.title}" to library'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
       }
     } catch (e) {
       // Log keeps both the raw engine text and the readable guess so the
@@ -332,49 +376,56 @@ class _AddReelSheetState extends State<AddReelSheet> {
       showDragHandle: true,
       useSafeArea: true,
       isScrollControlled: true,
-      builder: (sheetCtx) => Padding(
-        padding:
-            EdgeInsets.only(bottom: MediaQuery.of(sheetCtx).viewInsets.bottom),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text('In-app extraction failed for this link.',
+      builder: (sheetCtx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(sheetCtx).viewInsets.bottom,
+          ),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'In-app extraction failed for this link.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 4),
-              const Text(
-                'Platform blocked it. Two workarounds:',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12),
-              ),
-              const SizedBox(height: 16),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.open_in_browser),
-                label: const Text('Open the downloader website'),
-                onPressed: () {
-                  Navigator.pop(sheetCtx);
-                  launchUrl(
-                    Uri.parse(
-                        '$fallbackWebsiteUrl${Uri.encodeComponent(url)}'),
-                    mode: LaunchMode.externalApplication,
-                  );
-                },
-              ),
-              const SizedBox(height: 8),
-              FilledButton.icon(
-                icon: const Icon(Icons.folder_open),
-                label: const Text('Import the audio file instead'),
-                onPressed: () async {
-                  Navigator.pop(sheetCtx);
-                  // The Add-reel sheet is still on screen, so its context can
-                  // host the duplicate warning if the file is already saved.
-                  await importAudioFile(context);
-                },
-              ),
-            ],
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Platform blocked it. Two workarounds:',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12),
+                ),
+                const SizedBox(height: 16),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.open_in_browser),
+                  label: const Text('Open the downloader website'),
+                  onPressed: () {
+                    Navigator.pop(sheetCtx);
+                    launchUrl(
+                      Uri.parse(
+                        '$fallbackWebsiteUrl${Uri.encodeComponent(url)}',
+                      ),
+                      mode: LaunchMode.externalApplication,
+                    );
+                  },
+                ),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  icon: const Icon(Icons.folder_open),
+                  label: const Text('Import the audio file instead'),
+                  onPressed: () async {
+                    Navigator.pop(sheetCtx);
+                    // The Add-reel sheet is still on screen, so its context can
+                    // host the duplicate warning if the file is already saved.
+                    await importAudioFile(context);
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -408,9 +459,14 @@ Future<void> showFolderCreate(BuildContext context) {
     showDragHandle: true,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (sheetCtx) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(sheetCtx).viewInsets.bottom),
-      child: const FolderCreateSheet(),
+    builder: (sheetCtx) => SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(sheetCtx).viewInsets.bottom,
+        ),
+        child: const FolderCreateSheet(),
+      ),
     ),
   );
 }
@@ -431,11 +487,12 @@ class _FolderCreateSheetState extends State<FolderCreateSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('New playlist',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleLarge
-                  ?.copyWith(fontWeight: FontWeight.w600)),
+          Text(
+            'New playlist',
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+          ),
           const SizedBox(height: 16),
           TextField(
             controller: name,
@@ -443,7 +500,9 @@ class _FolderCreateSheetState extends State<FolderCreateSheet> {
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => _create(),
             decoration: const InputDecoration(
-                hintText: 'e.g. Motivation, Edits…', border: OutlineInputBorder()),
+              hintText: 'e.g. Motivation, Edits…',
+              border: OutlineInputBorder(),
+            ),
           ),
           const SizedBox(height: 16),
           FilledButton.icon(
@@ -486,30 +545,40 @@ Future<String?> showInputSheet(
     showDragHandle: true,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (sheetCtx) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(sheetCtx).viewInsets.bottom),
+    builder: (sheetCtx) => SafeArea(
+      top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment:
-            CrossAxisAlignment.stretch, children: [
-          Text(title,
-              style: Theme.of(sheetCtx)
-                  .textTheme
-                  .titleLarge
-                  ?.copyWith(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 16),
-          TextField(
-            controller: controller,
-            autofocus: true,
-            textInputAction: TextInputAction.done,
-            onSubmitted: (v) => Navigator.pop(sheetCtx, v.trim()),
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(sheetCtx).viewInsets.bottom,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                title,
+                style: Theme.of(
+                  sheetCtx,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (v) => Navigator.pop(sheetCtx, v.trim()),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () =>
+                    Navigator.pop(sheetCtx, controller.text.trim()),
+                child: Text(confirmLabel),
+              ),
+            ],
           ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: () => Navigator.pop(sheetCtx, controller.text.trim()),
-            child: Text(confirmLabel),
-          ),
-        ]),
+        ),
       ),
     ),
   );
@@ -527,89 +596,106 @@ Future<bool> showFolderPick(BuildContext context, Track t) async {
     showDragHandle: true,
     useSafeArea: true,
     isScrollControlled: true,
-    builder: (sheetCtx) => StatefulBuilder(
-      builder: (sheetCtx, setSheetState) => Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 24, 24),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment:
-            CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            IconButton(
-              tooltip: 'Back',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.arrow_back),
-              onPressed: () => Navigator.pop(sheetCtx, true),
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Text('Choose playlists',
-                  style: Theme.of(sheetCtx)
-                      .textTheme
-                      .titleLarge
-                      ?.copyWith(fontWeight: FontWeight.w600)),
-            ),
-          ]),
-          Padding(
-            padding: const EdgeInsets.only(left: 12),
-            child: Text('Tap a playlist to add or remove — it saves straight away.',
-                style: Theme.of(sheetCtx).textTheme.bodySmall),
-          ),
-          const SizedBox(height: 8),
-          Flexible(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 320),
-              child: ListView(shrinkWrap: true, children: [
-                if (AppStore.I.visibleFolders.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Text('No playlists yet. Create one first.'),
+    builder: (sheetCtx) => SafeArea(
+      top: false,
+      child: StatefulBuilder(
+        builder: (sheetCtx, setSheetState) => Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Back',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.arrow_back),
+                    onPressed: () => Navigator.pop(sheetCtx, true),
                   ),
-                for (final f in AppStore.I.visibleFolders)
-                  CheckboxListTile(
-                    value: t.folderIds.contains(f.id),
-                    onChanged: (v) {
-                      final add = v == true;
-                      final next = <String>[
-                        for (final id in t.folderIds)
-                          if (id != f.id) id,
-                        if (add) f.id,
-                      ];
-                      AppStore.I.setTrackFolders(t.id, next);
-                      setSheetState(() {});
-                      // Removing never asks, so the undo toast is the safety
-                      // net. Re-adding is silent (nothing was lost).
-                      if (!add) {
-                        showUndoToast(
-                          sheetCtx,
-                          '"${t.title}" removed from ${f.name}.',
-                          onUndo: () {
-                            final restored = <String>[
-                              ...AppStore.I.trackById(t.id)?.folderIds ?? next,
-                              f.id,
-                            ];
-                            AppStore.I.setTrackFolders(t.id, restored);
-                            try {
-                              setSheetState(() {});
-                            } catch (_) {/* sheet already closed */}
-                          },
-                        );
-                      }
-                    },
-                    title: Text('${f.emoji} ${f.name}'),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      'Choose playlists',
+                      style: Theme.of(sheetCtx).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
-                // Manage-folders doubles as a creation point: open the
-                // create-folder sheet ON TOP of this one, refresh when done.
-                ListTile(
-                  leading: const Icon(Icons.create_new_folder_outlined),
-                  title: const Text('New playlist'),
-                  onTap: () async {
-                    await showFolderCreate(sheetCtx);
-                    setSheetState(() {});
-                  },
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(left: 12),
+                child: Text(
+                  'Tap a playlist to add or remove — it saves straight away.',
+                  style: Theme.of(sheetCtx).textTheme.bodySmall,
                 ),
-              ]),
-            ),
+              ),
+              const SizedBox(height: 8),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 320),
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      if (AppStore.I.visibleFolders.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: Text('No playlists yet. Create one first.'),
+                        ),
+                      for (final f in AppStore.I.visibleFolders)
+                        CheckboxListTile(
+                          value: t.folderIds.contains(f.id),
+                          onChanged: (v) {
+                            final add = v == true;
+                            final next = <String>[
+                              for (final id in t.folderIds)
+                                if (id != f.id) id,
+                              if (add) f.id,
+                            ];
+                            AppStore.I.setTrackFolders(t.id, next);
+                            setSheetState(() {});
+                            // Removing never asks, so the undo toast is the safety
+                            // net. Re-adding is silent (nothing was lost).
+                            if (!add) {
+                              showUndoToast(
+                                sheetCtx,
+                                '"${t.title}" removed from ${f.name}.',
+                                onUndo: () {
+                                  final restored = <String>[
+                                    ...AppStore.I.trackById(t.id)?.folderIds ??
+                                        next,
+                                    f.id,
+                                  ];
+                                  AppStore.I.setTrackFolders(t.id, restored);
+                                  try {
+                                    setSheetState(() {});
+                                  } catch (_) {
+                                    /* sheet already closed */
+                                  }
+                                },
+                              );
+                            }
+                          },
+                          title: Text('${f.emoji} ${f.name}'),
+                        ),
+                      // Manage-folders doubles as a creation point: open the
+                      // create-folder sheet ON TOP of this one, refresh when done.
+                      ListTile(
+                        leading: const Icon(Icons.create_new_folder_outlined),
+                        title: const Text('New playlist'),
+                        onTap: () async {
+                          await showFolderCreate(sheetCtx);
+                          setSheetState(() {});
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
-        ]),
+        ),
       ),
     ),
   );
@@ -625,41 +711,54 @@ enum _FolderMenuAction { rearrange, shuffle, rename, delete }
 /// Long-press menu on a playlist: shuffle / rename / delete.
 /// [allowRearrange] is grid-only — grid drags are gated behind that explicit
 /// mode so dragging and tapping stop fighting each other.
-Future<void> showFolderMenu(BuildContext context, Folder f,
-    {bool allowRearrange = false}) async {
+Future<void> showFolderMenu(
+  BuildContext context,
+  Folder f, {
+  bool allowRearrange = false,
+}) async {
   final action = await showModalBottomSheet<_FolderMenuAction>(
     context: context,
     showDragHandle: true,
     builder: (sheetCtx) => SafeArea(
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (allowRearrange)
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (allowRearrange)
+            ListTile(
+              leading: const Icon(Icons.swap_vert_rounded),
+              title: const Text('Rearrange'),
+              subtitle: const Text(
+                'Drag the cards into place, then Save',
+                style: TextStyle(fontSize: 12),
+              ),
+              onTap: () => Navigator.pop(sheetCtx, _FolderMenuAction.rearrange),
+            ),
           ListTile(
-            leading: const Icon(Icons.swap_vert_rounded),
-            title: const Text('Rearrange'),
-            subtitle: const Text('Drag the cards into place, then Save',
-                style: TextStyle(fontSize: 12)),
-            onTap: () => Navigator.pop(sheetCtx, _FolderMenuAction.rearrange),
+            leading: const Icon(Icons.shuffle_rounded),
+            title: const Text('Shuffle playlist'),
+            onTap: () => Navigator.pop(sheetCtx, _FolderMenuAction.shuffle),
           ),
-        ListTile(
-          leading: const Icon(Icons.shuffle_rounded),
-          title: const Text('Shuffle playlist'),
-          onTap: () => Navigator.pop(sheetCtx, _FolderMenuAction.shuffle),
-        ),
-        ListTile(
-          leading: const Icon(Icons.edit_outlined),
-          title: const Text('Rename playlist'),
-          onTap: () => Navigator.pop(sheetCtx, _FolderMenuAction.rename),
-        ),
-        ListTile(
-          leading: Icon(Icons.delete_outline,
-              color: Theme.of(sheetCtx).colorScheme.error),
-          title: Text('Delete playlist',
+          ListTile(
+            leading: const Icon(Icons.edit_outlined),
+            title: const Text('Rename playlist'),
+            onTap: () => Navigator.pop(sheetCtx, _FolderMenuAction.rename),
+          ),
+          ListTile(
+            leading: Icon(
+              Icons.delete_outline,
+              color: Theme.of(sheetCtx).colorScheme.error,
+            ),
+            title: Text(
+              'Delete playlist',
               style: TextStyle(
-                  color: Theme.of(sheetCtx).colorScheme.error,
-                  fontWeight: FontWeight.w600)),
-          onTap: () => Navigator.pop(sheetCtx, _FolderMenuAction.delete),
-        ),
-      ]),
+                color: Theme.of(sheetCtx).colorScheme.error,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            onTap: () => Navigator.pop(sheetCtx, _FolderMenuAction.delete),
+          ),
+        ],
+      ),
     ),
   );
   if (action == null || !context.mounted) return;
@@ -668,17 +767,24 @@ Future<void> showFolderMenu(BuildContext context, Folder f,
     case _FolderMenuAction.rearrange:
       store.startArranging(folders: true);
     case _FolderMenuAction.shuffle:
-      final list =
-          store.tracks.where((t) => t.folderIds.contains(f.id)).toList();
+      final list = store.tracks
+          .where((t) => t.folderIds.contains(f.id))
+          .toList();
       if (list.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('"${f.name}" has no audios yet'),
-          behavior: SnackBarBehavior.floating,
-        ));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('"${f.name}" has no audios yet'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
       } else {
         list.shuffle(); // random entry point, then the player shuffles too
-        await RtPlayer.I.play(list.first,
-            context: list, playingFrom: f.name, freshCycle: true);
+        await RtPlayer.I.play(
+          list.first,
+          context: list,
+          playingFrom: f.name,
+          freshCycle: true,
+        );
         if (!context.mounted) return;
         // Bring the player up so the user sees what's playing.
         openPlayerPage(
@@ -723,21 +829,28 @@ Future<bool> confirmDeleteFolder(BuildContext context, Folder f) async {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
           child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('Delete "${f.name}"?',
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w600, fontSize: 18)),
-                const SizedBox(height: 8),
-                Text('Your audios stay in the library. Only the playlist goes '
-                    'away.',
-                    style: Theme.of(sheetCtx).textTheme.bodySmall),
-                const SizedBox(height: 8),
-                InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => setSheetState(() => skipNext = !skipNext),
-                  child: Row(children: [
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Delete "${f.name}"?',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 18,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Your audios stay in the library. Only the playlist goes '
+                'away.',
+                style: Theme.of(sheetCtx).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => setSheetState(() => skipNext = !skipNext),
+                child: Row(
+                  children: [
                     Checkbox(
                       value: skipNext,
                       onChanged: (v) =>
@@ -746,30 +859,36 @@ Future<bool> confirmDeleteFolder(BuildContext context, Folder f) async {
                     const Expanded(
                       child: Padding(
                         padding: EdgeInsets.only(left: 4),
-                        child: Text('Do not show this again',
-                            style: TextStyle(fontSize: 13)),
+                        child: Text(
+                          'Do not show this again',
+                          style: TextStyle(fontSize: 13),
+                        ),
                       ),
                     ),
-                  ]),
+                  ],
                 ),
-                const SizedBox(height: 8),
-                Row(children: [
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
                   TextButton(
-                      onPressed: () => Navigator.pop(sheetCtx, false),
-                      child: const Text('Cancel')),
+                    onPressed: () => Navigator.pop(sheetCtx, false),
+                    child: const Text('Cancel'),
+                  ),
                   const Spacer(),
                   FilledButton.icon(
                     style: FilledButton.styleFrom(
-                        backgroundColor:
-                            Theme.of(sheetCtx).colorScheme.error,
-                        foregroundColor:
-                            Theme.of(sheetCtx).colorScheme.onError),
+                      backgroundColor: Theme.of(sheetCtx).colorScheme.error,
+                      foregroundColor: Theme.of(sheetCtx).colorScheme.onError,
+                    ),
                     icon: const Icon(Icons.delete_outline),
                     label: const Text('Delete playlist'),
                     onPressed: () => Navigator.pop(sheetCtx, true),
                   ),
-                ]),
-              ]),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     ),
@@ -810,7 +929,8 @@ Future<void> showGuideSheet(BuildContext context, {String? query}) {
     showDragHandle: true,
     useSafeArea: true,
     isScrollControlled: true,
-    builder: (sheetCtx) => _GuideSheet(initialQuery: query ?? ''),
+    builder: (sheetCtx) =>
+        SafeArea(top: false, child: _GuideSheet(initialQuery: query ?? '')),
   );
 }
 
@@ -819,8 +939,12 @@ class _GuideEntry {
   final String title;
   final String body;
   final List<String> keywords;
-  const _GuideEntry(this.icon, this.title, this.body,
-      [this.keywords = const []]);
+  const _GuideEntry(
+    this.icon,
+    this.title,
+    this.body, [
+    this.keywords = const [],
+  ]);
 }
 
 const List<_GuideEntry> _guideSteps = [
@@ -925,12 +1049,23 @@ const List<_GuideEntry> _guideSteps = [
     'After a reinstall',
     'Link the audios folder again and your library, playlists and folder '
         'membership come back from the copy saved inside it. Android also '
-        'forgets the folders you imported files from: ReelTunes asks for them '
-        'one by one, and you can skip and reconnect later from Settings → '
-        'Storage. If you had removed audios, it offers Add all or Keep them '
-        'out — nothing is guessed.',
-    ['reinstall', 'restore', 'folder', 'access', 'permission', 'removed',
-      'add all', 'reconnect'],
+        'forgets the folders you imported files from: ReelTunes shows that list '
+        'once after a reinstall, with each folder by name and its own Reconnect '
+        'button. Skip and it will not ask again — you can reconnect any folder '
+        'later from Settings → Storage. If you had removed audios, it offers Add '
+        'all or Keep them out — nothing is guessed.',
+    [
+      'reinstall',
+      'restore',
+      'folder',
+      'access',
+      'permission',
+      'removed',
+      'add all',
+      'reconnect',
+      'skip',
+      'settings',
+    ],
   ),
   _GuideEntry(
     Icons.undo_rounded,
@@ -965,15 +1100,15 @@ const List<_GuideEntry> _guideSteps = [
 /// Built from the shared catalog so the guide and the error handlers can never
 /// drift apart.
 List<_GuideEntry> get _guideDownloadErrors => [
-      for (final e in downloadErrorHelp)
-        _GuideEntry(Icons.error_outline_rounded, e.title, e.body, e.keywords),
-    ];
+  for (final e in downloadErrorHelp)
+    _GuideEntry(Icons.error_outline_rounded, e.title, e.body, e.keywords),
+];
 
 /// Non-download problems: playback, notifications, ads, playlists, purchases.
 List<_GuideEntry> get _guideAppErrors => [
-      for (final e in appErrorHelp)
-        _GuideEntry(Icons.help_outline_rounded, e.title, e.body, e.keywords),
-    ];
+  for (final e in appErrorHelp)
+    _GuideEntry(Icons.help_outline_rounded, e.title, e.body, e.keywords),
+];
 
 class _GuideSheet extends StatefulWidget {
   final String initialQuery;
@@ -983,8 +1118,9 @@ class _GuideSheet extends StatefulWidget {
 }
 
 class _GuideSheetState extends State<_GuideSheet> {
-  late final TextEditingController _search =
-      TextEditingController(text: widget.initialQuery);
+  late final TextEditingController _search = TextEditingController(
+    text: widget.initialQuery,
+  );
 
   @override
   void dispose() {
@@ -1007,11 +1143,13 @@ class _GuideSheetState extends State<_GuideSheet> {
     final errors = _guideDownloadErrors.where((e) => _matches(e, q)).toList();
     final appErrors = _guideAppErrors.where((e) => _matches(e, q)).toList();
     return ConstrainedBox(
-      constraints:
-          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.86),
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.86,
+      ),
       child: Padding(
-        padding:
-            EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1021,9 +1159,10 @@ class _GuideSheetState extends State<_GuideSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('How ReelTunes works',
-                      style:
-                          TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+                  const Text(
+                    'How ReelTunes works',
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+                  ),
                   const SizedBox(height: 4),
                   const Text(
                     'ReelTunes is your personal audio player. Save reels, links '
@@ -1064,8 +1203,7 @@ class _GuideSheetState extends State<_GuideSheet> {
                 padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
                 children: [
                   if (steps.isNotEmpty) ...[
-                    for (final e in steps)
-                      _GuideStep(e.icon, e.title, e.body),
+                    for (final e in steps) _GuideStep(e.icon, e.title, e.body),
                   ],
                   if (errors.isNotEmpty) ...[
                     const SizedBox(height: 2),
@@ -1078,8 +1216,7 @@ class _GuideSheetState extends State<_GuideSheet> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    for (final e in errors)
-                      _GuideStep(e.icon, e.title, e.body),
+                    for (final e in errors) _GuideStep(e.icon, e.title, e.body),
                   ],
                   if (appErrors.isNotEmpty) ...[
                     const SizedBox(height: 2),
@@ -1101,16 +1238,17 @@ class _GuideSheetState extends State<_GuideSheet> {
                       child: Text(
                         'Nothing in the guide matches "${_search.text.trim()}". '
                         'Try "private", "403", "storage" or "folder".',
-                        style: Theme.of(context)
-                            .textTheme
-                            .bodyMedium
-                            ?.copyWith(color: scheme.onSurfaceVariant),
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
                   if (q.isEmpty) ...[
                     const SizedBox(height: 4),
-                    const Text('You can open this guide again from Settings.',
-                        style: TextStyle(fontSize: 12)),
+                    const Text(
+                      'You can open this guide again from Settings.',
+                      style: TextStyle(fontSize: 12),
+                    ),
                   ],
                 ],
               ),
@@ -1133,32 +1271,39 @@ class _GuideStep extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: scheme.primaryContainer,
-            borderRadius: BorderRadius.circular(10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: scheme.primaryContainer,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, size: 20, color: scheme.onPrimaryContainer),
           ),
-          child: Icon(icon, size: 20, color: scheme.onPrimaryContainer),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 2),
-              Text(body,
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodySmall
-                      ?.copyWith(height: 1.4)),
-            ],
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  body,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(height: 1.4),
+                ),
+              ],
+            ),
           ),
-        ),
-      ]),
+        ],
+      ),
     );
   }
 }
@@ -1170,19 +1315,22 @@ class _GuideStep extends StatelessWidget {
 class PlayerSheet extends StatefulWidget {
   final Track track;
   final List<Track> contextTracks;
+
   /// False when playback (and queue building) is already running — e.g.
   /// shuffle-played straight from the folder menu. initState then only
   /// renders, it never re-issues play().
   final bool startPlayback;
+
   /// Hero prefix of the widget the page was opened from ('lib-', 'mini-', …).
   /// The cover morphs out of that card instead of the page appearing flat.
   final String? heroPrefix;
-  const PlayerSheet(
-      {super.key,
-      required this.track,
-      required this.contextTracks,
-      this.startPlayback = true,
-      this.heroPrefix});
+  const PlayerSheet({
+    super.key,
+    required this.track,
+    required this.contextTracks,
+    this.startPlayback = true,
+    this.heroPrefix,
+  });
   @override
   State<PlayerSheet> createState() => _PlayerSheetState();
 }
@@ -1206,8 +1354,10 @@ class _PlayerSheetState extends State<PlayerSheet> {
       await RtPlayer.I.play(widget.track, context: widget.contextTracks);
       final t = AppStore.I.trackById(widget.track.id);
       if (t != null && t.durationMs == 0 && RtPlayer.I.duration != null) {
-        AppStore.I
-            .updateTrackDuration(widget.track.id, RtPlayer.I.duration!.inMilliseconds);
+        AppStore.I.updateTrackDuration(
+          widget.track.id,
+          RtPlayer.I.duration!.inMilliseconds,
+        );
       }
     });
   }
@@ -1226,46 +1376,51 @@ class _PlayerSheetState extends State<PlayerSheet> {
         final t = player.current ?? widget.track;
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
-              mq.width * 0.06, mq.height * 0.01, mq.width * 0.06, mq.height * 0.03),
+            mq.width * 0.06,
+            mq.height * 0.01,
+            mq.width * 0.06,
+            mq.height * 0.03,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(children: [
-                // Balances the 3-dot button so the caption stays centred.
-                const SizedBox(width: 40),
-                Expanded(
-                  child: Text('playing from ${player.playingFrom}',
+              Row(
+                children: [
+                  // Balances the 3-dot button so the caption stays centred.
+                  const SizedBox(width: 40),
+                  Expanded(
+                    child: Text(
+                      'playing from ${player.playingFrom}',
                       textAlign: TextAlign.center,
-                      style: Theme.of(context)
-                          .textTheme
-                          .bodySmall
-                          ?.copyWith(color: scheme.onSurfaceVariant)),
-                ),
-                IconButton(
-                  tooltip: 'Track options',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.more_vert),
-                  onPressed: () => _openTrackMenu(t),
-                ),
-              ]),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Track options',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.more_vert),
+                    onPressed: () => _openTrackMenu(t),
+                  ),
+                ],
+              ),
               SizedBox(height: mq.height * 0.008),
               Hero(
                 // Tag follows the cover actually on screen, so a page opened
                 // from the mini bar while another audio plays still morphs from
                 // the right widget (or not at all — never a duplicate tag).
                 tag: '${widget.heroPrefix ?? 'player-'}${t.id}',
-                child: CoverArt(
-                  seed: t.id,
-                  size: art,
-                  glow: true,
-                ),
+                child: NowPlayingDisc(track: t, size: art, glow: true),
               ),
               SizedBox(height: mq.height * 0.02),
               // Continuous-roll marquee for long audio names: one row, keeps
               // scrolling left until the name has fully passed, then rests.
               _AudioMarquee(text: t.title),
-              Text('from ${t.source}',
-                  style: Theme.of(context).textTheme.bodySmall),
+              Text(
+                'from ${t.source}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
               const SizedBox(height: 8),
               const SizedBox(height: 6),
               // Duration MUST come from the engine stream: right after the
@@ -1282,65 +1437,81 @@ class _PlayerSheetState extends State<PlayerSheet> {
                     builder: (context, snap) {
                       final posD = snap.data ?? Duration.zero;
                       final frac = dur > 0 ? posD.inMilliseconds / dur : 0.0;
-                      return Column(children: [
-                        Slider(
-                          value: frac.clamp(0.0, 1.0),
-                          onChanged: (v) => player.seek(v),
-                        ),
-                        Row(children: [
-                          Text(mmss(posD.inMilliseconds),
-                              style: Theme.of(context).textTheme.labelSmall),
-                          const Spacer(),
-                          Text(mmss(dur),
-                              style: Theme.of(context).textTheme.labelSmall),
-                        ]),
-                      ]);
+                      return Column(
+                        children: [
+                          Slider(
+                            value: frac.clamp(0.0, 1.0),
+                            onChanged: (v) => player.seek(v),
+                          ),
+                          Row(
+                            children: [
+                              Text(
+                                mmss(posD.inMilliseconds),
+                                style: Theme.of(context).textTheme.labelSmall,
+                              ),
+                              const Spacer(),
+                              Text(
+                                mmss(dur),
+                                style: Theme.of(context).textTheme.labelSmall,
+                              ),
+                            ],
+                          ),
+                        ],
+                      );
                     },
                   );
                 },
               ),
               // Volume: speaker tap mutes at 0 and restores the old level;
               // dragging to 0 flips the icon to muted at the same time.
-              Row(children: [
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  tooltip: player.volume > 0 ? 'Mute' : 'Unmute',
-                  onPressed: () => player.toggleMute(),
-                  icon: Icon(
-                    player.volume > 0
-                        ? Icons.volume_up_rounded
-                        : Icons.volume_off_rounded,
-                    color: kNeonBlue,
-                  ),
-                ),
-                Expanded(
-                  child: SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      activeTrackColor: kNeonBlue,
-                      thumbColor: kNeonBlue,
-                      inactiveTrackColor: scheme.onSurfaceVariant
-                          .withValues(alpha: 0.25),
-                    ),
-                    child: Slider(
-                      value: player.volume.clamp(0.0, 1.0),
-                      onChanged: (v) => player.setVolume(v),
+              Row(
+                children: [
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: player.volume > 0 ? 'Mute' : 'Unmute',
+                    onPressed: () => player.toggleMute(),
+                    icon: Icon(
+                      player.volume > 0
+                          ? Icons.volume_up_rounded
+                          : Icons.volume_off_rounded,
+                      color: kNeonBlue,
                     ),
                   ),
-                ),
-                SizedBox(
-                  width: 44,
-                  child: Text('${(player.volume * 100).round()}%',
+                  Expanded(
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        activeTrackColor: kNeonBlue,
+                        thumbColor: kNeonBlue,
+                        inactiveTrackColor: scheme.onSurfaceVariant.withValues(
+                          alpha: 0.25,
+                        ),
+                      ),
+                      child: Slider(
+                        value: player.volume.clamp(0.0, 1.0),
+                        onChanged: (v) => player.setVolume(v),
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 44,
+                    child: Text(
+                      '${(player.volume * 100).round()}%',
                       textAlign: TextAlign.end,
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: kNeonBlue, fontWeight: FontWeight.w600)),
-                ),
-              ]),
+                        color: kNeonBlue,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
               const SizedBox(height: 4),
-              Text('Advanced Looping',
-                  style: Theme.of(context)
-                      .textTheme
-                      .labelMedium
-                      ?.copyWith(color: scheme.onSurfaceVariant)),
+              Text(
+                'Advanced Looping',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
               const SizedBox(height: 4),
               SizedBox(
                 height: 48,
@@ -1352,9 +1523,9 @@ class _PlayerSheetState extends State<PlayerSheet> {
                       selected: player.loop == RtLoop.smart,
                       // Tapping the active mode switches looping off, so the
                       // audio plays once and the queue moves on.
-                      onTap: () => player.setLoop(player.loop == RtLoop.smart
-                          ? RtLoop.off
-                          : RtLoop.smart),
+                      onTap: () => player.setLoop(
+                        player.loop == RtLoop.smart ? RtLoop.off : RtLoop.smart,
+                      ),
                     ),
                     const SizedBox(width: 4),
                     _LoopChip(
@@ -1366,8 +1537,10 @@ class _PlayerSheetState extends State<PlayerSheet> {
                           return;
                         }
                         if (!Entitlements.I.canUseCustomRange) {
-                          showPaywallSheet(context,
-                              reason: 'Custom loop range is Pro');
+                          showPaywallSheet(
+                            context,
+                            reason: 'Custom loop range is Pro',
+                          );
                           return;
                         }
                         _openRangePicker();
@@ -1385,10 +1558,9 @@ class _PlayerSheetState extends State<PlayerSheet> {
                   padding: const EdgeInsets.only(top: 2),
                   child: Text(
                     'No loop · plays once, then the next audio',
-                    style: Theme.of(context)
-                        .textTheme
-                        .labelSmall
-                        ?.copyWith(color: scheme.onSurfaceVariant),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
               const SizedBox(height: 12),
@@ -1398,19 +1570,23 @@ class _PlayerSheetState extends State<PlayerSheet> {
                   // Spotify-style state indication: active when ON (accent
                   // color). Shuffle is on by design; ∞ pairs with the chip.
                   IconButton(
-                      iconSize: 32,
-                      color: player.shuffleOn ? scheme.primary : null,
-                      onPressed: () => player.toggleShuffle(),
-                      icon: const Icon(Icons.shuffle_outlined)),
+                    iconSize: 32,
+                    color: player.shuffleOn ? scheme.primary : null,
+                    onPressed: () => player.toggleShuffle(),
+                    icon: const Icon(Icons.shuffle_outlined),
+                  ),
                   IconButton(
-                      iconSize: 40,
-                      onPressed: () => player.skipPrev(),
-                      icon: const Icon(Icons.skip_previous_rounded)),
+                    iconSize: 40,
+                    onPressed: () => player.skipPrev(),
+                    icon: const Icon(Icons.skip_previous_rounded),
+                  ),
                   Container(
                     width: 68,
                     height: 68,
                     decoration: BoxDecoration(
-                        shape: BoxShape.circle, color: scheme.primary),
+                      shape: BoxShape.circle,
+                      color: scheme.primary,
+                    ),
                     child: IconButton(
                       color: scheme.onPrimary,
                       iconSize: 38,
@@ -1447,21 +1623,26 @@ class _PlayerSheetState extends State<PlayerSheet> {
                     ),
                   ),
                   IconButton(
-                      iconSize: 40,
-                      onPressed: () => player.skipNext(),
-                      icon: const Icon(Icons.skip_next_rounded)),
+                    iconSize: 40,
+                    onPressed: () => player.skipNext(),
+                    icon: const Icon(Icons.skip_next_rounded),
+                  ),
                   IconButton(
-                      iconSize: 32,
-                      color: player.loop == RtLoop.infinite
-                          ? scheme.primary
-                          : null,
-                      onPressed: () => player.setLoop(
-                          player.loop == RtLoop.infinite
-                              ? RtLoop.off
-                              : RtLoop.infinite),
-                      icon: Icon(player.loop == RtLoop.infinite
+                    iconSize: 32,
+                    color: player.loop == RtLoop.infinite
+                        ? scheme.primary
+                        : null,
+                    onPressed: () => player.setLoop(
+                      player.loop == RtLoop.infinite
+                          ? RtLoop.off
+                          : RtLoop.infinite,
+                    ),
+                    icon: Icon(
+                      player.loop == RtLoop.infinite
                           ? Icons.repeat_on
-                          : Icons.repeat_outlined)),
+                          : Icons.repeat_outlined,
+                    ),
+                  ),
                 ],
               ),
             ],
@@ -1484,42 +1665,49 @@ class _PlayerSheetState extends State<PlayerSheet> {
       showDragHandle: true,
       useSafeArea: true,
       isScrollControlled: true,
-      builder: (sheetCtx) => Padding(
-        padding:
-            EdgeInsets.only(bottom: MediaQuery.of(sheetCtx).viewInsets.bottom),
+      builder: (sheetCtx) => SafeArea(
+        top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Custom loop range',
-                  style: Theme.of(sheetCtx)
-                      .textTheme
-                      .titleLarge
-                      ?.copyWith(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              Text(
-                'Each audio repeats a random number of times between Min and '
-                'Max. Set both to the same number to repeat exactly that many '
-                'times (3 – 3 = exactly 3 plays).',
-                style: Theme.of(sheetCtx).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 16),
-              _RangeStepper(label: 'Min loops', controller: minCtrl),
-              const SizedBox(height: 12),
-              _RangeStepper(label: 'Max loops', controller: maxCtrl),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: () {
-                  final lo = int.tryParse(minCtrl.text) ?? store.rangeMin;
-                  final hi = int.tryParse(maxCtrl.text) ?? store.rangeMax;
-                  Navigator.pop(
-                      sheetCtx, (lo.clamp(1, 999), hi.clamp(1, 999)));
-                },
-                child: const Text('Apply'),
-              ),
-            ],
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(sheetCtx).viewInsets.bottom,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Custom loop range',
+                  style: Theme.of(
+                    sheetCtx,
+                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Each audio repeats a random number of times between Min and '
+                  'Max. Set both to the same number to repeat exactly that many '
+                  'times (3 – 3 = exactly 3 plays).',
+                  style: Theme.of(sheetCtx).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 16),
+                _RangeStepper(label: 'Min loops', controller: minCtrl),
+                const SizedBox(height: 12),
+                _RangeStepper(label: 'Max loops', controller: maxCtrl),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () {
+                    final lo = int.tryParse(minCtrl.text) ?? store.rangeMin;
+                    final hi = int.tryParse(maxCtrl.text) ?? store.rangeMax;
+                    Navigator.pop(sheetCtx, (
+                      lo.clamp(1, 999),
+                      hi.clamp(1, 999),
+                    ));
+                  },
+                  child: const Text('Apply'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1591,8 +1779,11 @@ class _LoopChip extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
-  const _LoopChip(
-      {required this.label, required this.selected, required this.onTap});
+  const _LoopChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1621,17 +1812,19 @@ class _RangeStepper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(children: [
-      Expanded(
-        child: TextField(
-          controller: controller,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(labelText: label),
+    return Row(
+      children: [
+        Expanded(
+          child: TextField(
+            controller: controller,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(labelText: label),
+          ),
         ),
-      ),
-      IconButton(onPressed: () => _bump(-1), icon: const Icon(Icons.remove)),
-      IconButton(onPressed: () => _bump(1), icon: const Icon(Icons.add)),
-    ]);
+        IconButton(onPressed: () => _bump(-1), icon: const Icon(Icons.remove)),
+        IconButton(onPressed: () => _bump(1), icon: const Icon(Icons.add)),
+      ],
+    );
   }
 }
 
@@ -1833,9 +2026,7 @@ class _SleepTimerButtonState extends State<_SleepTimerButton> {
               children: [
                 for (final m in [30, 60, 90, 120, 180])
                   ChoiceChip(
-                    label: Text(
-                      m < 60 ? '$m min' : '${m ~/ 60} h',
-                    ),
+                    label: Text(m < 60 ? '$m min' : '${m ~/ 60} h'),
                     selected: store.sleepTimerMinutes == m,
                     onSelected: (_) => Navigator.pop(dialogCtx, m),
                   ),
@@ -1851,9 +2042,12 @@ class _SleepTimerButtonState extends State<_SleepTimerButton> {
                 border: OutlineInputBorder(),
               ),
               controller: TextEditingController(
-                  text: store.sleepTimerMinutes.toString()),
-              onSubmitted: (v) => Navigator.pop(dialogCtx,
-                  int.tryParse(v) ?? store.sleepTimerMinutes),
+                text: store.sleepTimerMinutes.toString(),
+              ),
+              onSubmitted: (v) => Navigator.pop(
+                dialogCtx,
+                int.tryParse(v) ?? store.sleepTimerMinutes,
+              ),
             ),
           ],
         ),
@@ -1863,8 +2057,7 @@ class _SleepTimerButtonState extends State<_SleepTimerButton> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogCtx,
-                store.sleepTimerMinutes),
+            onPressed: () => Navigator.pop(dialogCtx, store.sleepTimerMinutes),
             child: const Text('Start'),
           ),
         ],
@@ -1889,25 +2082,29 @@ Future<void> showPaywallSheet(BuildContext context, {String? reason}) {
     showDragHandle: true,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (sheetCtx) => _PaywallSheet(reason: reason),
+    builder: (sheetCtx) =>
+        SafeArea(top: false, child: _PaywallSheet(reason: reason)),
   );
 }
 
 /// Right after a successful purchase: say what the money bought, in the
 /// user's own terms. [restored] flips the wording for a Play restore.
-Future<void> showProUnlockedSheet(BuildContext context,
-    {bool restored = false}) async {
+Future<void> showProUnlockedSheet(
+  BuildContext context, {
+  bool restored = false,
+}) async {
   await showDialog<void>(
     context: context,
     builder: (dialogCtx) {
       final scheme = Theme.of(dialogCtx).colorScheme;
       void close() => Navigator.pop(dialogCtx);
       return AlertDialog(
-        icon: Icon(Icons.workspace_premium_rounded,
-            color: kNeonBlue, size: 36),
-        title: Text(restored ? 'Pro is back' : 'You unlocked Pro',
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontWeight: FontWeight.w700)),
+        icon: Icon(Icons.workspace_premium_rounded, color: kNeonBlue, size: 36),
+        title: Text(
+          restored ? 'Pro is back' : 'You unlocked Pro',
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1915,7 +2112,7 @@ Future<void> showProUnlockedSheet(BuildContext context,
             Text(
               restored
                   ? 'Google Play confirmed your subscription. Everything '
-                      'below is active again.'
+                        'below is active again.'
                   : 'Everything below is active right now.',
               style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
             ),
@@ -1928,14 +2125,21 @@ Future<void> showProUnlockedSheet(BuildContext context,
             ])
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(children: [
-                  Icon(Icons.check_circle, size: 17, color: kNeonBlue),
-                  const SizedBox(width: 8),
-                  Expanded(
-                      child: Text(b,
-                          style: const TextStyle(
-                              fontSize: 13, fontWeight: FontWeight.w500))),
-                ]),
+                child: Row(
+                  children: [
+                    Icon(Icons.check_circle, size: 17, color: kNeonBlue),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        b,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             const SizedBox(height: 12),
             Text(
@@ -1958,8 +2162,11 @@ Future<void> showProUnlockedSheet(BuildContext context,
               } catch (err) {
                 debugPrint('receipt: save failed $err');
                 if (context.mounted) {
-                  showTopToast(context, 'Could not create the PDF',
-                      error: true);
+                  showTopToast(
+                    context,
+                    'Could not create the PDF',
+                    error: true,
+                  );
                 }
               }
             },
@@ -2044,7 +2251,11 @@ class _PaywallSheetState extends State<_PaywallSheet> {
             await showProUnlockedSheet(context);
           }
         } else if (context.mounted) {
-          showTopToast(context, 'Pro isn\'t live yet — coming soon.', error: true);
+          showTopToast(
+            context,
+            'Pro isn\'t live yet — coming soon.',
+            error: true,
+          );
         }
         return;
       }
@@ -2059,7 +2270,11 @@ class _PaywallSheetState extends State<_PaywallSheet> {
         if (context.mounted) showTopToast(context, report.message ?? 'Pending');
       } else if (!report.quiet) {
         if (context.mounted) {
-          showTopToast(context, report.message ?? 'Purchase failed', error: true);
+          showTopToast(
+            context,
+            report.message ?? 'Purchase failed',
+            error: true,
+          );
         }
       }
     } finally {
@@ -2079,8 +2294,11 @@ class _PaywallSheetState extends State<_PaywallSheet> {
           await showProUnlockedSheet(context, restored: true);
         }
       } else if (context.mounted) {
-        showTopToast(context, report.message ?? 'Nothing to restore',
-            error: report.outcome != PurchaseOutcome.unavailable);
+        showTopToast(
+          context,
+          report.message ?? 'Nothing to restore',
+          error: report.outcome != PurchaseOutcome.unavailable,
+        );
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -2131,15 +2349,17 @@ class _PaywallSheetState extends State<_PaywallSheet> {
       context: context,
       builder: (dialogCtx) => AlertDialog(
         title: Text(testStore ? 'End test Pro?' : 'Cancel ReelTunes Pro?'),
-        content: Text(testStore
-            ? 'This is a RevenueCat Test Store purchase, so Google Play has no '
-                'subscription to cancel. Ending it here returns the app to the '
-                'Free plan immediately. No money was ever charged.'
-            : 'Cancelling stops the next payment. You keep Pro until $when; '
-                'after that the app returns to the Free plan. Your audios, '
-                'playlists and files are never deleted. Google Play handles '
-                'the cancellation and any refund request — ReelTunes cannot '
-                'cancel or refund a Play subscription.'),
+        content: Text(
+          testStore
+              ? 'This is a RevenueCat Test Store purchase, so Google Play has no '
+                    'subscription to cancel. Ending it here returns the app to the '
+                    'Free plan immediately. No money was ever charged.'
+              : 'Cancelling stops the next payment. You keep Pro until $when; '
+                    'after that the app returns to the Free plan. Your audios, '
+                    'playlists and files are never deleted. Google Play handles '
+                    'the cancellation and any refund request — ReelTunes cannot '
+                    'cancel or refund a Play subscription.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogCtx, false),
@@ -2160,8 +2380,11 @@ class _PaywallSheetState extends State<_PaywallSheet> {
         Navigator.pop(context);
         if (context.mounted) showTopToast(context, 'Test Pro ended');
       } else if (context.mounted) {
-        showTopToast(context, 'Uninstall and reinstall to reset the test',
-            error: true);
+        showTopToast(
+          context,
+          'Uninstall and reinstall to reset the test',
+          error: true,
+        );
       }
       return;
     }
@@ -2203,13 +2426,18 @@ class _PaywallSheetState extends State<_PaywallSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(alreadyPro ? 'ReelTunes Pro' : 'Go Pro',
-                style: text.titleLarge?.copyWith(fontWeight: FontWeight.w600)),
+            Text(
+              alreadyPro ? 'ReelTunes Pro' : 'Go Pro',
+              style: text.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+            ),
             if (widget.reason != null) ...[
               const SizedBox(height: 4),
-              Text(widget.reason!,
-                  style: text.bodyMedium
-                      ?.copyWith(color: scheme.onSurfaceVariant)),
+              Text(
+                widget.reason!,
+                style: text.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
             ],
             const SizedBox(height: 14),
             for (final line in const [
@@ -2220,11 +2448,13 @@ class _PaywallSheetState extends State<_PaywallSheet> {
             ])
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(children: [
-                  Icon(Icons.check_circle, size: 18, color: scheme.primary),
-                  const SizedBox(width: 10),
-                  Expanded(child: Text(line)),
-                ]),
+                child: Row(
+                  children: [
+                    Icon(Icons.check_circle, size: 18, color: scheme.primary),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(line)),
+                  ],
+                ),
               ),
             const SizedBox(height: 14),
             if (alreadyPro)
@@ -2234,29 +2464,36 @@ class _PaywallSheetState extends State<_PaywallSheet> {
                   color: scheme.surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Column(children: [
-                  Text(e.statusLabel,
-                      style: text.titleSmall
-                          ?.copyWith(fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 4),
-                  Text(
-                    e.willRenew
-                        ? 'Renews automatically through Google Play'
-                            '${e.subscriptionEndsAt != null ? ' on ${_longDate(e.subscriptionEndsAt!)}' : ''}'
-                            '${e.receiptPrice.isNotEmpty ? ' · ${e.receiptPrice}' : ''}.'
-                        : 'No renewal scheduled. Pro stays until the date above.',
-                    textAlign: TextAlign.center,
-                    style: text.bodySmall
-                        ?.copyWith(color: scheme.onSurfaceVariant),
-                  ),
-                ]),
+                child: Column(
+                  children: [
+                    Text(
+                      e.statusLabel,
+                      style: text.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      e.willRenew
+                          ? 'Renews automatically through Google Play'
+                                '${e.subscriptionEndsAt != null ? ' on ${_longDate(e.subscriptionEndsAt!)}' : ''}'
+                                '${e.receiptPrice.isNotEmpty ? ' · ${e.receiptPrice}' : ''}.'
+                          : 'No renewal scheduled. Pro stays until the date above.',
+                      textAlign: TextAlign.center,
+                      style: text.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
               )
             else ...[
               _PlanCard(
                 title: 'Yearly',
                 price: _priceFor('annual'),
                 // Play's own per-month number, so the comparison is honest.
-                subtitle: Billing.I.annualSaving ??
+                subtitle:
+                    Billing.I.annualSaving ??
                     Billing.I.planView('annual')?.perMonthString,
                 badge: 'Best value',
                 selected: plan == 'annual',
@@ -2283,17 +2520,18 @@ class _PaywallSheetState extends State<_PaywallSheet> {
                   child: Text(
                     Billing.I.lastError ??
                         'Prices are still being set up. Try again shortly.',
-                    style: text.bodySmall
-                        ?.copyWith(color: scheme.onSurfaceVariant),
+                    style: text.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
               const SizedBox(height: 12),
               Text(
                 Billing.I.hasIntroTrial
                     ? '7 days free, then the price above. Cancel anytime in '
-                        'Google Play — you keep Pro until the period ends.'
+                          'Google Play — you keep Pro until the period ends.'
                     : 'Billed through Google Play. Cancel anytime in Google '
-                        'Play — you keep Pro until the period ends.',
+                          'Play — you keep Pro until the period ends.',
                 textAlign: TextAlign.center,
                 style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
               ),
@@ -2305,7 +2543,9 @@ class _PaywallSheetState extends State<_PaywallSheet> {
                     // number is the price Play will charge.
                     : 'Exact price is shown by Google Play at checkout.',
                 textAlign: TextAlign.center,
-                style: text.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+                style: text.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
             ],
             const SizedBox(height: 14),
@@ -2384,7 +2624,9 @@ class _PlanCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     return Material(
-      color: selected ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+      color: selected
+          ? scheme.primaryContainer
+          : scheme.surfaceContainerHighest,
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
@@ -2398,50 +2640,67 @@ class _PlanCard extends StatelessWidget {
               width: 1.5,
             ),
           ),
-          child: Row(children: [
-            Icon(
-              selected
-                  ? Icons.radio_button_checked
-                  : Icons.radio_button_unchecked,
-              size: 20,
-              color: selected ? scheme.primary : scheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(children: [
-                    Text(title,
-                        style: text.titleSmall
-                            ?.copyWith(fontWeight: FontWeight.w600)),
-                    if (badge != null) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: scheme.primary,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(badge!,
-                            style: text.labelSmall?.copyWith(
-                                color: scheme.onPrimary,
-                                fontWeight: FontWeight.w600)),
-                      ),
-                    ],
-                  ]),
-                  if (subtitle != null)
-                    Text(subtitle!,
-                        style: text.bodySmall
-                            ?.copyWith(color: scheme.onSurfaceVariant)),
-                ],
+          child: Row(
+            children: [
+              Icon(
+                selected
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                size: 20,
+                color: selected ? scheme.primary : scheme.onSurfaceVariant,
               ),
-            ),
-            const SizedBox(width: 8),
-            Text(price,
-                style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
-          ]),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          title,
+                          style: text.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (badge != null) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.primary,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              badge!,
+                              style: text.labelSmall?.copyWith(
+                                color: scheme.onPrimary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (subtitle != null)
+                      Text(
+                        subtitle!,
+                        style: text.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                price,
+                style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -2460,77 +2719,81 @@ Future<void> showTrialChoiceSheet(BuildContext context) {
     enableDrag: false,
     builder: (sheetCtx) {
       final scheme = Theme.of(sheetCtx).colorScheme;
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(children: [
-              Icon(Icons.auto_awesome_outlined, color: scheme.primary),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Try Pro free for 7 days?',
-                  style: Theme.of(sheetCtx)
-                      .textTheme
-                      .titleLarge
-                      ?.copyWith(fontWeight: FontWeight.w600),
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.auto_awesome_outlined, color: scheme.primary),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Try Pro free for 7 days?',
+                      style: Theme.of(sheetCtx).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Pro unlocks unlimited audios and playlists, custom looping, and '
+                'removes ads. You can also continue on the free plan right away.',
+                style: Theme.of(sheetCtx).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'The trial runs for 7 days. It does not set up a payment by '
+                'itself, and nothing is charged when it ends. Pro is only bought '
+                'if you choose a plan later.',
+                style: Theme.of(
+                  sheetCtx,
+                ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 20),
+              FilledButton(
+                onPressed: () async {
+                  await Entitlements.I.startTrial();
+                  if (!sheetCtx.mounted) return;
+                  Navigator.pop(sheetCtx);
+                  if (context.mounted) {
+                    showTopToast(context, '7-day trial started');
+                  }
+                },
+                child: const Text('Start 7-day trial'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: () async {
+                  await Entitlements.I.declineTrial();
+                  if (!sheetCtx.mounted) return;
+                  Navigator.pop(sheetCtx);
+                  if (context.mounted) {
+                    showTopToast(
+                      context,
+                      'Free plan. The trial will not be offered again.',
+                    );
+                  }
+                },
+                child: const Text('Continue free'),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Free keeps 25 audios and 2 playlists, with ads. Choosing free '
+                'forfeits the trial permanently.',
+                textAlign: TextAlign.center,
+                style: Theme.of(sheetCtx).textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
-            ]),
-            const SizedBox(height: 12),
-            Text(
-              'Pro unlocks unlimited audios and playlists, custom looping, and '
-              'removes ads. You can also continue on the free plan right away.',
-              style: Theme.of(sheetCtx).textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'The trial runs for 7 days. It does not set up a payment by '
-              'itself, and nothing is charged when it ends. Pro is only bought '
-              'if you choose a plan later.',
-              style: Theme.of(sheetCtx)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-            const SizedBox(height: 20),
-            FilledButton(
-              onPressed: () async {
-                await Entitlements.I.startTrial();
-                if (!sheetCtx.mounted) return;
-                Navigator.pop(sheetCtx);
-                if (context.mounted) {
-                  showTopToast(context, '7-day trial started');
-                }
-              },
-              child: const Text('Start 7-day trial'),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: () async {
-                await Entitlements.I.declineTrial();
-                if (!sheetCtx.mounted) return;
-                Navigator.pop(sheetCtx);
-                if (context.mounted) {
-                  showTopToast(context,
-                      'Free plan. The trial will not be offered again.');
-                }
-              },
-              child: const Text('Continue free'),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Free keeps 25 audios and 2 playlists, with ads. Choosing free '
-              'forfeits the trial permanently.',
-              textAlign: TextAlign.center,
-              style: Theme.of(sheetCtx)
-                  .textTheme
-                  .labelSmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     },
@@ -2548,53 +2811,58 @@ Future<void> showTrialReminderSheet(BuildContext context, int daysLeft) {
     builder: (sheetCtx) {
       final scheme = Theme.of(sheetCtx).colorScheme;
       final ending = daysLeft <= 1;
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(children: [
-              Icon(Icons.hourglass_bottom, color: scheme.primary),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                    ending
-                        ? 'Your trial ends tomorrow'
-                        : 'Your trial ends in $daysLeft days',
-                    style: Theme.of(sheetCtx)
-                        .textTheme
-                        .titleLarge
-                        ?.copyWith(fontWeight: FontWeight.w600)),
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.hourglass_bottom, color: scheme.primary),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      ending
+                          ? 'Your trial ends tomorrow'
+                          : 'Your trial ends in $daysLeft days',
+                      style: Theme.of(sheetCtx).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ]),
-            const SizedBox(height: 10),
-            Text(
-              ending
-                  ? 'After today the free version keeps 25 audios and 2 '
-                      'playlists, and ads start. Everything you already saved '
-                      'stays playable — nothing is deleted.'
-                  : 'When it ends, the free version keeps 25 audios and 2 '
-                      'playlists, and ads start. Your current library stays '
-                      'playable — nothing is deleted.',
-              style: Theme.of(sheetCtx).textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: () {
-                Navigator.pop(sheetCtx);
-                showPaywallSheet(context, reason: 'Keep everything, no ads');
-              },
-              child: const Text('Get Pro · no ads'),
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.pop(sheetCtx);
-                Entitlements.I.markReminderShown(daysLeft);
-              },
-              child: const Text('Maybe later'),
-            ),
-          ],
+              const SizedBox(height: 10),
+              Text(
+                ending
+                    ? 'After today the free version keeps 25 audios and 2 '
+                          'playlists, and ads start. Everything you already saved '
+                          'stays playable — nothing is deleted.'
+                    : 'When it ends, the free version keeps 25 audios and 2 '
+                          'playlists, and ads start. Your current library stays '
+                          'playable — nothing is deleted.',
+                style: Theme.of(sheetCtx).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () {
+                  Navigator.pop(sheetCtx);
+                  showPaywallSheet(context, reason: 'Keep everything, no ads');
+                },
+                child: const Text('Get Pro · no ads'),
+              ),
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(sheetCtx);
+                  Entitlements.I.markReminderShown(daysLeft);
+                },
+                child: const Text('Maybe later'),
+              ),
+            ],
+          ),
         ),
       );
     },

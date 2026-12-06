@@ -27,6 +27,7 @@ void showTopToast(
   String? actionLabel,
   VoidCallback? onAction,
   Duration? duration,
+  bool oneLine = false,
 }) {
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
@@ -42,6 +43,7 @@ void showTopToast(
       error: error,
       actionLabel: actionLabel,
       onAction: onAction,
+      oneLine: oneLine,
       durationMs: duration?.inMilliseconds,
       onDone: () {
         if (_active == entry) {
@@ -65,10 +67,11 @@ void showUndoToast(
 }) {
   showTopToast(
     context,
-    message,
+    message.replaceAll(RegExp(r'\s+'), ' ').trim(),
     actionLabel: 'Undo',
     onAction: onUndo,
     duration: const Duration(milliseconds: 3500),
+    oneLine: true,
   );
 }
 
@@ -78,6 +81,7 @@ class _TopToast extends StatefulWidget {
   final String? actionLabel;
   final VoidCallback? onAction;
   final int? durationMs;
+  final bool oneLine;
   final VoidCallback onDone;
   const _TopToast({
     required this.message,
@@ -86,6 +90,7 @@ class _TopToast extends StatefulWidget {
     this.actionLabel,
     this.onAction,
     this.durationMs,
+    this.oneLine = false,
   });
 
   @override
@@ -145,63 +150,82 @@ class _TopToastState extends State<_TopToast>
             ).animate(CurvedAnimation(parent: _c, curve: Curves.easeOutCubic)),
             child: FadeTransition(
               opacity: _c,
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: _leave,
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: bg,
-                      borderRadius: BorderRadius.circular(14),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x33000000),
-                          blurRadius: 12,
-                          offset: Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Row(children: [
-                      Icon(
-                          widget.error
-                              ? Icons.error_outline
-                              : Icons.info_outline,
-                          size: 18,
-                          color: fg),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          widget.message,
-                          style: TextStyle(color: fg, fontSize: 14),
-                        ),
-                      ),
-                      if (widget.actionLabel != null) ...[
-                        const SizedBox(width: 8),
-                        TextButton(
-                          onPressed: () {
-                            final action = widget.onAction;
-                            _leave();
-                            action?.call();
-                          },
-                          style: TextButton.styleFrom(
-                            foregroundColor: fg,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            minimumSize: const Size(0, 32),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              child: Dismissible(
+                key: const ValueKey('top-toast'),
+                direction: DismissDirection.horizontal,
+                resizeDuration: null,
+                dismissThresholds: const {
+                  DismissDirection.horizontal: 0.25,
+                },
+                // A swipe is the user dismissing the message; stop the auto
+                // timer so it cannot reverse mid-slide.
+                confirmDismiss: (_) async {
+                  _timer?.cancel();
+                  return true;
+                },
+                onDismissed: (_) => widget.onDone(),
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: _leave,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: bg,
+                        borderRadius: BorderRadius.circular(14),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x33000000),
+                            blurRadius: 12,
+                            offset: Offset(0, 4),
                           ),
+                        ],
+                      ),
+                      child: Row(children: [
+                        Icon(
+                            widget.error
+                                ? Icons.error_outline
+                                : Icons.info_outline,
+                            size: 18,
+                            color: fg),
+                        const SizedBox(width: 10),
+                        Expanded(
                           child: Text(
-                            widget.actionLabel!,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
+                            widget.message,
+                            maxLines: widget.oneLine ? 1 : 3,
+                            overflow: TextOverflow.ellipsis,
+                            softWrap: !widget.oneLine,
+                            style: TextStyle(color: fg, fontSize: 14),
+                          ),
+                        ),
+                        if (widget.actionLabel != null) ...[
+                          const SizedBox(width: 8),
+                          TextButton(
+                            onPressed: () {
+                              final action = widget.onAction;
+                              _leave();
+                              action?.call();
+                            },
+                            style: TextButton.styleFrom(
+                              foregroundColor: fg,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8),
+                              minimumSize: const Size(0, 32),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: Text(
+                              widget.actionLabel!,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ]),
+                        ],
+                      ]),
+                    ),
                   ),
                 ),
               ),

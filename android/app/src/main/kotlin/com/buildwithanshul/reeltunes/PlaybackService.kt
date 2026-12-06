@@ -10,6 +10,11 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -201,6 +206,12 @@ class PlaybackService : Service() {
             meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
             meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, art)
         }
+        // Some OEM media surfaces (Motorola's player widget) draw a separate
+        // app/display icon next to the artwork. It stays blank unless this is
+        // supplied, which looked like a missing icon.
+        (appIcon() ?: art)?.let {
+            meta.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, it)
+        }
         session.setMetadata(meta.build())
 
         val notification = buildNotification(art)
@@ -291,14 +302,120 @@ class PlaybackService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT
         }
 
-    /** Decodes the same abstract cover the in-app lists use. */
+    /**
+     * Small app mark for media surfaces that render a display icon separately
+     * from the album art. The launcher foreground PNG is a plain bitmap on
+     * every density, unlike `ic_launcher` which resolves to an adaptive-icon
+     * XML that BitmapFactory cannot decode.
+     */
+    private fun appIcon(): Bitmap? {
+        artCache.get("appicon")?.let { return it }
+        return try {
+            BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher_foreground)
+                ?.also { artCache.put("appicon", it) }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Draws the same vinyl disc the in-app lists use, so the shade and the
+     * lock screen never show artwork the app no longer has. The disc is fixed
+     * (blue label included); [index] only keeps the call-site shape.
+     */
+    @Suppress("UNUSED_PARAMETER")
     private fun artwork(index: Int): Bitmap? {
-        val key = "cover_%02d".format(index)
+        val key = "disc"
         artCache.get(key)?.let { return it }
         return try {
-            assets.open("flutter_assets/assets/covers/$key.webp").use {
-                BitmapFactory.decodeStream(it)
-            }?.also { artCache.put(key, it) }
+            val size = 512
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            val cx = size / 2f
+            val cy = size / 2f
+            val r = size / 2f
+
+            val body = Paint(Paint.ANTI_ALIAS_FLAG)
+            body.shader = RadialGradient(
+                cx, cy, r,
+                intArrayOf(
+                    0xFF1A1F28.toInt(), 0xFF0E1118.toInt(), 0xFF05070B.toInt(),
+                    0xFF0A0D13.toInt(), 0xFF171B22.toInt(),
+                ),
+                floatArrayOf(0f, 0.34f, 0.62f, 0.82f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            c.drawCircle(cx, cy, r, body)
+
+            // Concentric grooves.
+            val groove = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = size * 0.0014f
+                color = 0x08FFFFFF
+            }
+            var rr = r * 0.955f
+            while (rr > r * 0.235f) {
+                c.drawCircle(cx, cy, rr, groove)
+                rr -= size * 0.009f
+            }
+
+            // Rotating gloss (static frame).
+            val sheen = Paint(Paint.ANTI_ALIAS_FLAG)
+            sheen.shader = SweepGradient(
+                cx, cy,
+                intArrayOf(
+                    0x22FFFFFF, 0x0AFFFFFF, 0x00FFFFFF, 0x00FFFFFF,
+                    0x18FFFFFF, 0x28FFFFFF,
+                ),
+                floatArrayOf(0f, 0.10f, 0.26f, 0.70f, 0.86f, 1f),
+            )
+            c.drawCircle(cx, cy, r, sheen)
+
+            // Blue centre label.
+            val labelR = r * 0.355f
+            val label = Paint(Paint.ANTI_ALIAS_FLAG)
+            label.shader = RadialGradient(
+                cx - labelR * 0.26f, cy - labelR * 0.30f, labelR * 1.95f,
+                intArrayOf(
+                    0xFF7DBBFF.toInt(), 0xFF2C8BFF.toInt(),
+                    0xFF1660C4.toInt(), 0xFF0C3E86.toInt(),
+                ),
+                floatArrayOf(0f, 0.34f, 0.72f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            c.drawCircle(cx, cy, labelR, label)
+
+            val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+            }
+            ring.strokeWidth = size * 0.0035f
+            ring.color = 0x22FFFFFF
+            c.drawCircle(cx, cy, labelR, ring)
+            ring.strokeWidth = size * 0.002f
+            ring.color = 0x29FFFFFF
+            c.drawCircle(cx, cy, labelR * 0.82f, ring)
+
+            // Spindle hole.
+            val spindleR = labelR * 0.13f
+            val spindle = Paint(Paint.ANTI_ALIAS_FLAG)
+            spindle.shader = RadialGradient(
+                cx - spindleR * 0.35f, cy - spindleR * 0.40f, spindleR * 1.9f,
+                intArrayOf(0xFF1B2330.toInt(), 0xFF05070B.toInt()),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            c.drawCircle(cx, cy, spindleR, spindle)
+            ring.strokeWidth = size * 0.0028f
+            ring.color = 0x1FFFFFFF
+            c.drawCircle(cx, cy, spindleR, ring)
+
+            // Faint outer rim.
+            ring.strokeWidth = size * 0.0025f
+            ring.color = 0x1AFFFFFF
+            c.drawCircle(cx, cy, r * 0.985f, ring)
+
+            artCache.put(key, bmp)
+            bmp
         } catch (_: Throwable) {
             null
         }

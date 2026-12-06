@@ -65,6 +65,24 @@ class FolderBridge(
                         val uri = call.argument<String>("uri") ?: ""
                         runAsync(result) { probeTree(uri) }
                     }
+                    "probeDocument" -> {
+                        val uri = call.argument<String>("uri") ?: ""
+                        runAsync(result) { canReadDocument(uri) }
+                    }
+                    // Freshly picked documents: re-take the persistable grant
+                    // and actually open each one. A provider that answered the
+                    // picker but not the first read is retried here; the
+                    // returned list tells Dart which paths still need rebuilding
+                    // from the folder scan instead of waiting for a restart.
+                    "keepAccess" -> {
+                        val uris = call.argument<List<*>>("uris")
+                            ?.mapNotNull { it?.toString() }
+                            ?.filter { it.isNotBlank() }
+                            ?: emptyList()
+                        runAsync(result) {
+                            uris.filterNot { canReadDocument(it) }
+                        }
+                    }
                     "unlink" -> result.success(unlink())
                     "scan" -> runAsync(result) { scan() }
                     "save" -> {
@@ -234,7 +252,7 @@ class FolderBridge(
         result.success(
             mapOf(
                 "uri" to uri.toString(),
-                "name" to (displayName(uri) ?: "Imported files"),
+                "name" to (displayName(uri) ?: "Folder"),
             )
         )
     }
@@ -369,6 +387,33 @@ class FolderBridge(
                 null,
                 null,
             )?.use { true } ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * True when a single document can actually be opened right now.
+     *
+     * Also re-takes the persistable read grant (best effort) so a provider that
+     * handed back the URI before the grant was settled still works in this
+     * session. Opening and reading one byte is deliberate: it is the same path
+     * the audio engine takes, so a fresh import is proven readable before the
+     * player is pointed at it.
+     */
+    private fun canReadDocument(uriString: String): Boolean {
+        if (uriString.isBlank()) return false
+        val uri = try { Uri.parse(uriString) } catch (_: Exception) { return false }
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        } catch (_: Exception) {
+            // Already held, or the provider only granted it for this activity.
+        }
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { it.read() } != null
         } catch (_: Exception) {
             false
         }
