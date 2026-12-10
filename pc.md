@@ -279,7 +279,7 @@ flutter build apk --release --target-platform android-arm64 --dart-define=RC_AND
   ```powershell
   flutter build appbundle --release --dart-define=RC_ANDROID_KEY=goog_cGOTfYvUekciFKVVNAqpWNosUKV
   ```
-- **Current artifact:** `build\app\outputs\bundle\release\app-release.aab` — versionName **1.0.2**, versionCode **19**, package `com.buildwithanshul.reeltunes`, 111.9 MB, built 2026-12-06 with live ad units. Not uploaded yet. Production still serves `1.0.1+18` until this bundle rolls out.
+- **Current artifact:** `build\app\outputs\bundle\release\app-release.aab` — versionName **1.0.2**, versionCode **19**, package `com.buildwithanshul.reeltunes`, 112 MB, built 2026-12-10 with live ad units (includes bugs 90–92; commit `46ab3b5`). Not uploaded yet. Production still serves `1.0.1+18` until this bundle rolls out.
 - **Last installed build (2026-12-10):** arm64 release APK (`1.0.2+19`, 61.2 MB), same config (`RC_ANDROID_KEY=goog_…`, `ADMOB_TEST_ADS=true`), installed on the realme RMX3381. This build adds search-source playback (bug 90), loop/shuffle persistence (bug 91) and spelling-tolerant search (bug 92); all three verified on device by the owner.
 - **Next production target:** upload the built **1.0.2+19** bundle to Play Console. Staged rollout recommended; the bundle already uses the `goog_…` RevenueCat key and live ad units.
 - Test ad units belong on internal/closed testing and on phone builds (`--dart-define=ADMOB_TEST_ADS=true`). Production gets live units (bug 49).
