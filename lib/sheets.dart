@@ -618,8 +618,8 @@ Future<bool> showFolderPick(BuildContext context, Track t) async {
                     child: Text(
                       'Choose playlists',
                       style: Theme.of(sheetCtx).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                            fontWeight: FontWeight.w600,
+                          ),
                     ),
                   ),
                 ],
@@ -767,9 +767,8 @@ Future<void> showFolderMenu(
     case _FolderMenuAction.rearrange:
       store.startArranging(folders: true);
     case _FolderMenuAction.shuffle:
-      final list = store.tracks
-          .where((t) => t.folderIds.contains(f.id))
-          .toList();
+      final list =
+          store.tracks.where((t) => t.folderIds.contains(f.id)).toList();
       if (list.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -1100,15 +1099,15 @@ const List<_GuideEntry> _guideSteps = [
 /// Built from the shared catalog so the guide and the error handlers can never
 /// drift apart.
 List<_GuideEntry> get _guideDownloadErrors => [
-  for (final e in downloadErrorHelp)
-    _GuideEntry(Icons.error_outline_rounded, e.title, e.body, e.keywords),
-];
+      for (final e in downloadErrorHelp)
+        _GuideEntry(Icons.error_outline_rounded, e.title, e.body, e.keywords),
+    ];
 
 /// Non-download problems: playback, notifications, ads, playlists, purchases.
 List<_GuideEntry> get _guideAppErrors => [
-  for (final e in appErrorHelp)
-    _GuideEntry(Icons.help_outline_rounded, e.title, e.body, e.keywords),
-];
+      for (final e in appErrorHelp)
+        _GuideEntry(Icons.help_outline_rounded, e.title, e.body, e.keywords),
+    ];
 
 class _GuideSheet extends StatefulWidget {
   final String initialQuery;
@@ -1239,8 +1238,8 @@ class _GuideSheetState extends State<_GuideSheet> {
                         'Nothing in the guide matches "${_search.text.trim()}". '
                         'Try "private", "403", "storage" or "folder".',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
+                              color: scheme.onSurfaceVariant,
+                            ),
                       ),
                     ),
                   if (q.isEmpty) ...[
@@ -1316,6 +1315,11 @@ class PlayerSheet extends StatefulWidget {
   final Track track;
   final List<Track> contextTracks;
 
+  /// Full list to cycle through on next/back when it is larger than
+  /// [contextTracks] (search results pass the whole library/playlist here,
+  /// so skipping leaves the search slice instead of replaying the match).
+  final List<Track>? sourceContextTracks;
+
   /// False when playback (and queue building) is already running — e.g.
   /// shuffle-played straight from the folder menu. initState then only
   /// renders, it never re-issues play().
@@ -1328,6 +1332,7 @@ class PlayerSheet extends StatefulWidget {
     super.key,
     required this.track,
     required this.contextTracks,
+    this.sourceContextTracks,
     this.startPlayback = true,
     this.heroPrefix,
   });
@@ -1349,9 +1354,16 @@ class _PlayerSheetState extends State<PlayerSheet> {
   @override
   void initState() {
     super.initState();
+    // Show the persisted loop/shuffle even when playback is already running
+    // (mini-bar open) and play() will not be called to sync them.
+    RtPlayer.I.restorePersistedModes();
     if (!widget.startPlayback) return;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await RtPlayer.I.play(widget.track, context: widget.contextTracks);
+      await RtPlayer.I.play(
+        widget.track,
+        context: widget.contextTracks,
+        sourceContext: widget.sourceContextTracks,
+      );
       final t = AppStore.I.trackById(widget.track.id);
       if (t != null && t.durationMs == 0 && RtPlayer.I.duration != null) {
         AppStore.I.updateTrackDuration(
@@ -1393,8 +1405,8 @@ class _PlayerSheetState extends State<PlayerSheet> {
                       'playing from ${player.playingFrom}',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
+                            color: scheme.onSurfaceVariant,
+                          ),
                     ),
                   ),
                   IconButton(
@@ -1498,9 +1510,9 @@ class _PlayerSheetState extends State<PlayerSheet> {
                       '${(player.volume * 100).round()}%',
                       textAlign: TextAlign.end,
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: kNeonBlue,
-                        fontWeight: FontWeight.w600,
-                      ),
+                            color: kNeonBlue,
+                            fontWeight: FontWeight.w600,
+                          ),
                     ),
                   ),
                 ],
@@ -1509,8 +1521,8 @@ class _PlayerSheetState extends State<PlayerSheet> {
               Text(
                 'Advanced Looping',
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
+                      color: scheme.onSurfaceVariant,
+                    ),
               ),
               const SizedBox(height: 4),
               SizedBox(
@@ -1559,8 +1571,8 @@ class _PlayerSheetState extends State<PlayerSheet> {
                   child: Text(
                     'No loop · plays once, then the next audio',
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
+                          color: scheme.onSurfaceVariant,
+                        ),
                   ),
                 ),
               const SizedBox(height: 12),
@@ -1600,6 +1612,7 @@ class _PlayerSheetState extends State<PlayerSheet> {
                             context: widget.contextTracks.isEmpty
                                 ? AppStore.I.visibleTracksSorted.toList()
                                 : widget.contextTracks,
+                            sourceContext: widget.sourceContextTracks,
                           );
                         } else {
                           player.toggle();
@@ -1629,9 +1642,8 @@ class _PlayerSheetState extends State<PlayerSheet> {
                   ),
                   IconButton(
                     iconSize: 32,
-                    color: player.loop == RtLoop.infinite
-                        ? scheme.primary
-                        : null,
+                    color:
+                        player.loop == RtLoop.infinite ? scheme.primary : null,
                     onPressed: () => player.setLoop(
                       player.loop == RtLoop.infinite
                           ? RtLoop.off
@@ -1736,6 +1748,7 @@ Future<void> openPlayerPage(
   BuildContext context, {
   required Track track,
   required List<Track> contextTracks,
+  List<Track>? sourceContextTracks,
   bool startPlayback = true,
   String? heroPrefix,
 }) {
@@ -1753,6 +1766,7 @@ Future<void> openPlayerPage(
         body: PlayerSheet(
           track: track,
           contextTracks: contextTracks,
+          sourceContextTracks: sourceContextTracks,
           startPlayback: startPlayback,
           heroPrefix: heroPrefix,
         ),
@@ -2112,7 +2126,7 @@ Future<void> showProUnlockedSheet(
             Text(
               restored
                   ? 'Google Play confirmed your subscription. Everything '
-                        'below is active again.'
+                      'below is active again.'
                   : 'Everything below is active right now.',
               style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
             ),
@@ -2352,13 +2366,13 @@ class _PaywallSheetState extends State<_PaywallSheet> {
         content: Text(
           testStore
               ? 'This is a RevenueCat Test Store purchase, so Google Play has no '
-                    'subscription to cancel. Ending it here returns the app to the '
-                    'Free plan immediately. No money was ever charged.'
+                  'subscription to cancel. Ending it here returns the app to the '
+                  'Free plan immediately. No money was ever charged.'
               : 'Cancelling stops the next payment. You keep Pro until $when; '
-                    'after that the app returns to the Free plan. Your audios, '
-                    'playlists and files are never deleted. Google Play handles '
-                    'the cancellation and any refund request — ReelTunes cannot '
-                    'cancel or refund a Play subscription.',
+                  'after that the app returns to the Free plan. Your audios, '
+                  'playlists and files are never deleted. Google Play handles '
+                  'the cancellation and any refund request — ReelTunes cannot '
+                  'cancel or refund a Play subscription.',
         ),
         actions: [
           TextButton(
@@ -2476,8 +2490,8 @@ class _PaywallSheetState extends State<_PaywallSheet> {
                     Text(
                       e.willRenew
                           ? 'Renews automatically through Google Play'
-                                '${e.subscriptionEndsAt != null ? ' on ${_longDate(e.subscriptionEndsAt!)}' : ''}'
-                                '${e.receiptPrice.isNotEmpty ? ' · ${e.receiptPrice}' : ''}.'
+                              '${e.subscriptionEndsAt != null ? ' on ${_longDate(e.subscriptionEndsAt!)}' : ''}'
+                              '${e.receiptPrice.isNotEmpty ? ' · ${e.receiptPrice}' : ''}.'
                           : 'No renewal scheduled. Pro stays until the date above.',
                       textAlign: TextAlign.center,
                       style: text.bodySmall?.copyWith(
@@ -2492,8 +2506,7 @@ class _PaywallSheetState extends State<_PaywallSheet> {
                 title: 'Yearly',
                 price: _priceFor('annual'),
                 // Play's own per-month number, so the comparison is honest.
-                subtitle:
-                    Billing.I.annualSaving ??
+                subtitle: Billing.I.annualSaving ??
                     Billing.I.planView('annual')?.perMonthString,
                 badge: 'Best value',
                 selected: plan == 'annual',
@@ -2529,9 +2542,9 @@ class _PaywallSheetState extends State<_PaywallSheet> {
               Text(
                 Billing.I.hasIntroTrial
                     ? '7 days free, then the price above. Cancel anytime in '
-                          'Google Play — you keep Pro until the period ends.'
+                        'Google Play — you keep Pro until the period ends.'
                     : 'Billed through Google Play. Cancel anytime in Google '
-                          'Play — you keep Pro until the period ends.',
+                        'Play — you keep Pro until the period ends.',
                 textAlign: TextAlign.center,
                 style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
               ),
@@ -2624,9 +2637,8 @@ class _PlanCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     return Material(
-      color: selected
-          ? scheme.primaryContainer
-          : scheme.surfaceContainerHighest,
+      color:
+          selected ? scheme.primaryContainer : scheme.surfaceContainerHighest,
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
@@ -2735,8 +2747,8 @@ Future<void> showTrialChoiceSheet(BuildContext context) {
                     child: Text(
                       'Try Pro free for 7 days?',
                       style: Theme.of(sheetCtx).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                            fontWeight: FontWeight.w600,
+                          ),
                     ),
                   ),
                 ],
@@ -2789,8 +2801,8 @@ Future<void> showTrialChoiceSheet(BuildContext context) {
                 'forfeits the trial permanently.',
                 textAlign: TextAlign.center,
                 style: Theme.of(sheetCtx).textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
+                      color: scheme.onSurfaceVariant,
+                    ),
               ),
             ],
           ),
@@ -2829,8 +2841,8 @@ Future<void> showTrialReminderSheet(BuildContext context, int daysLeft) {
                           ? 'Your trial ends tomorrow'
                           : 'Your trial ends in $daysLeft days',
                       style: Theme.of(sheetCtx).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                            fontWeight: FontWeight.w600,
+                          ),
                     ),
                   ),
                 ],
@@ -2839,11 +2851,11 @@ Future<void> showTrialReminderSheet(BuildContext context, int daysLeft) {
               Text(
                 ending
                     ? 'After today the free version keeps 25 audios and 2 '
-                          'playlists, and ads start. Everything you already saved '
-                          'stays playable — nothing is deleted.'
+                        'playlists, and ads start. Everything you already saved '
+                        'stays playable — nothing is deleted.'
                     : 'When it ends, the free version keeps 25 audios and 2 '
-                          'playlists, and ads start. Your current library stays '
-                          'playable — nothing is deleted.',
+                        'playlists, and ads start. Your current library stays '
+                        'playable — nothing is deleted.',
                 style: Theme.of(sheetCtx).textTheme.bodyMedium,
               ),
               const SizedBox(height: 16),

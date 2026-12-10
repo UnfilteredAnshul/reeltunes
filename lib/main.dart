@@ -21,6 +21,7 @@ import 'platform_ui.dart';
 import 'promo.dart';
 import 'settings_screen.dart';
 import 'sheets.dart';
+import 'search_fuzzy.dart';
 import 'top_toast.dart';
 import 'home_screen.dart';
 import 'update_check.dart';
@@ -162,6 +163,8 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
         CoinWallet.I.init(),
         Future.delayed(minSplash), // coin must be visible, even briefly
       ]);
+      // Loop/shuffle remembered from the last session are now readable.
+      RtPlayer.I.restorePersistedModes();
       // Legal gate first: the Privacy Policy / Terms agreement is required
       // before anything imports or plays. On a reinstall the durable record in
       // Download/ReelTunes/consent.json is found and the user confirms again.
@@ -578,15 +581,26 @@ class _SearchScreenState extends State<SearchScreen> {
     final folders = q.isEmpty
         ? <Folder>[]
         : store.folders.where((f) => f.name.toLowerCase().contains(q)).toList();
-    final tracks = q.isEmpty
+    final exact = store.tracks.where((t) {
+      final title = t.title.toLowerCase();
+      final src = t.source.toLowerCase();
+      return title.contains(q) || src.contains(q);
+    }).toList();
+    // Tolerant matches always join the exact ones (ranked after them) instead
+    // of only appearing when exact finds nothing: a short query like "ab"
+    // exact-matches half the library and would otherwise hide the intended
+    // near-miss. A track qualifies when the query letters appear in order
+    // ("abc" in "aXbYc") or a title word is within a small edit distance
+    // (transposed/missing/extra letters).
+    final exactIds = {for (final t in exact) t.id};
+    final fuzzy = q.isEmpty
         ? <Track>[]
-        : store.tracks
-            .where(
-              (t) =>
-                  t.title.toLowerCase().contains(q) ||
-                  t.source.toLowerCase().contains(q),
-            )
-            .toList();
+        : store.tracks.where((t) {
+            if (exactIds.contains(t.id)) return false;
+            return searchFuzzyMatch(t.title.toLowerCase(), q) ||
+                searchFuzzyMatch(t.source.toLowerCase(), q);
+          }).toList();
+    final tracks = [...exact, ...fuzzy];
 
     return Scaffold(
       // Transparent so RootScreen's mesh background shows through.
@@ -707,7 +721,11 @@ class _SearchScreenState extends State<SearchScreen> {
                                 onPlay: () => RtPlayer.I.play(
                                   t,
                                   context: tracks,
-                                  playingFrom: 'Search',
+                                  // Cycle through the full source, not just the
+                                  // search slice: next/back leave the match
+                                  // behind and play from the playlist (or All).
+                                  sourceContext:
+                                      AppStore.I.visibleTracksSorted.toList(),
                                 ),
                                 onTap: () {
                                   _commit(_q);
@@ -715,6 +733,8 @@ class _SearchScreenState extends State<SearchScreen> {
                                     context,
                                     track: t,
                                     contextTracks: tracks,
+                                    sourceContextTracks:
+                                        AppStore.I.visibleTracksSorted.toList(),
                                     heroPrefix: 'search-',
                                   );
                                 },

@@ -240,6 +240,13 @@ class AppStore extends ChangeNotifier {
   int rangeMin = 3;
   int rangeMax = 5;
 
+  // Loop mode and shuffle, remembered across launches so reopening the app
+  // restores exactly what the user was using (smart / custom range / off /
+  // infinite, and shuffle on/off). Free users can only have smart or infinite;
+  // a stored customRange is silently demoted to smart until Pro returns.
+  RtLoop loopMode = RtLoop.smart;
+  bool shuffleOn = true;
+
   // per-feature prefs
   bool confirmDelete = true; // ask before deleting a track
   bool confirmRemove = true; // ask before removing a track from the library
@@ -360,6 +367,10 @@ class AppStore extends ChangeNotifier {
     rangeMax = _prefs.getInt('rangeMax') ?? 5;
     if (rangeMin < 1) rangeMin = 1;
     if (rangeMax < rangeMin) rangeMax = rangeMin;
+    final savedLoop = _prefs.getInt('loopMode') ?? RtLoop.smart.index;
+    final li = savedLoop.clamp(0, RtLoop.values.length - 1);
+    loopMode = RtLoop.values[li];
+    shuffleOn = _prefs.getBool('shuffleOn') ?? true;
     confirmDelete = _prefs.getBool('confirmDelete') ?? true;
     confirmRemove = _prefs.getBool('confirmRemove') ?? true;
     confirmPlaylistDelete = _prefs.getBool('confirmPlaylistDelete') ?? true;
@@ -448,6 +459,8 @@ class AppStore extends ChangeNotifier {
     _prefs.setBool('firstRunDone', firstRunDone);
     _prefs.setInt('rangeMin', rangeMin);
     _prefs.setInt('rangeMax', rangeMax);
+    _prefs.setInt('loopMode', loopMode.index);
+    _prefs.setBool('shuffleOn', shuffleOn);
     _prefs.setBool('confirmDelete', confirmDelete);
     _prefs.setBool('confirmRemove', confirmRemove);
     _prefs.setBool('confirmPlaylistDelete', confirmPlaylistDelete);
@@ -805,6 +818,12 @@ class AppStore extends ChangeNotifier {
       _persist();
     }
   }
+
+  // Loop/shuffle must go through _mutateSetting: assigning the fields directly
+  // never reaches SharedPreferences until some unrelated save() happens, so a
+  // recents swipe right after changing the loop mode lost the choice.
+  void setLoopMode(RtLoop m) => _mutateSetting(() => loopMode = m);
+  void setShuffleOn(bool v) => _mutateSetting(() => shuffleOn = v);
 
   void setThemeMode(AppThemeMode m) => _mutateSetting(() => themeMode = m);
   void setFolderView(ViewMode v) => _mutateSetting(() => folderView = v);

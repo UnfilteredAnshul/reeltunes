@@ -329,13 +329,37 @@ class RtPlayer extends ChangeNotifier {
     return true;
   }
 
+  /// Adopts the persisted loop mode + shuffle from the store. Called at boot
+  /// (after AppStore.init), when the player page opens, and on every play().
+  /// The fields default to smart/shuffle-on at process start, so without this
+  /// the reopened app silently deselects whatever the user had chosen. A
+  /// stored customRange stays stored for a lapsed Pro user; only the live
+  /// value is demoted to smart until Pro returns.
+  void restorePersistedModes() {
+    loop = AppStore.I.loopMode;
+    if (loop == RtLoop.customRange && !Entitlements.I.canUseCustomRange) {
+      loop = RtLoop.smart;
+    }
+    shuffleOn = AppStore.I.shuffleOn;
+  }
+
   Future<void> play(
     Track t, {
     List<Track>? context,
+
+    /// The full list to cycle through on next/back. Defaults to [context];
+    /// when playing from search results this should be the complete source
+    /// (all tracks, or the active playlist's tracks) so skipping leaves the
+    /// search slice instead of replaying the same match.
+    List<Track>? sourceContext,
     String? playingFrom,
     bool freshCycle = false,
   }) async {
-    final ctx = context ?? queue;
+    // Persisted loop/shuffle are adopted on every play so a saved choice
+    // survives app restarts and a settings change takes effect next track.
+    restorePersistedModes();
+
+    final ctx = sourceContext ?? context ?? queue;
     this.playingFrom = playingFrom ??
         (AppStore.I.selectedFolderId == null
             ? 'All'
@@ -765,6 +789,7 @@ class RtPlayer extends ChangeNotifier {
 
   void setLoop(RtLoop m) {
     loop = m;
+    AppStore.I.setLoopMode(m);
     // Re-draw the count and re-arm per-item looping for the track in flight.
     _newTrackLoops();
     _silentFire();
@@ -772,9 +797,11 @@ class RtPlayer extends ChangeNotifier {
 
   /// Shuffle is on by default (ReelTunes' identity). Toggling applies from the
   /// next cycle / next play(): the queue already loaded keeps playing in the
-  /// order it was dealt, so nothing in flight is interrupted.
+  /// order it was dealt, so nothing in flight is interrupted. Persisted so it
+  // survives app restarts.
   void toggleShuffle() {
     shuffleOn = !shuffleOn;
+    AppStore.I.setShuffleOn(shuffleOn);
     _silentFire();
   }
 
